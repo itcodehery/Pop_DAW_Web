@@ -1,0 +1,62 @@
+:root {
+  /* Core Surfaces (matte charcoal & obsidian) */
+  --bg-root: #111113;
+  --bg-surface: #18181b;
+  --bg-panel: #1c1c20;
+  --bg-elevated: #232328;
+  --bg-input: #27272d;
+  --bg-hover: #2d2d34;
+  --bg-active: #35353e;
+
+  /* Borders & Hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-selected: #f4f4f6;
+
+  /* Text */
+  --text-primary: #f3f3f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #6e6e78;
+  --text-inverse: #111113;
+
+  /* Accents (clean studio palette) */
+  --accent-blue: #7ab3ff;
+  --accent-blue-soft: rgba(122, 179, 255, 0.16);
+  --accent-green: #7ce68f;
+  --accent-green-soft: rgba(124, 230, 143, 0.15);
+  --accent-amber: #f4c45d;
+  --accent-red: #f25f5c;
+  --accent-red-soft: rgba(242, 95, 92, 0.18);
+  --accent-purple: #b58cff;
+
+  /* Track Colors */
+  --track-1: #7ab3ff;
+  --track-2: #7ce68f;
+  --track-3: #f4c45d;
+  --track-4: #f28482;
+  --track-5: #b58cff;
+  --track-6: #63d2d6;
+
+  /* Typography */
+  --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Geometry */
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Layout Dimensions */
+  --topbar-height: 52px;
+  --rail-width: 52px;
+  --sidebar-width: 280px;
+  --track-header-width: 216px;
+  --track-row-height: 84px;
+  --ruler-height: 30px;
+
+  /* Shadows */
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.45);
+}

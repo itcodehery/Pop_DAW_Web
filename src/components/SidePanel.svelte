@@ -1,0 +1,728 @@
+<script lang="ts">
+  import { project } from '../state/project.svelte';
+  import Icons from './Icons.svelte';
+
+  let fileInputEl = $state<HTMLInputElement | null>(null);
+
+  const speedPresets = [0.5, 1.0, 1.5, 2.0];
+
+  function formatSec(sec: number): string {
+    const mins = Math.floor(sec / 60);
+    const secs = Math.floor(sec % 60);
+    const hundredths = Math.floor((sec % 1) * 100);
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
+  }
+
+  function handleFileImport(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const files = input.files;
+    if (!files || files.length === 0) return;
+    for (const file of Array.from(files)) {
+      void project.importAudioFile(file, project.selectedTrackId ?? undefined, project.positionSeconds);
+    }
+    input.value = '';
+  }
+
+  function dbToPercent(db: number): number {
+    // Map -48..+6 dB to 0..100%
+    return Math.round(((db + 48) / 54) * 100);
+  }
+
+  function percentToDb(pct: number): number {
+    return (pct / 100) * 54 - 48;
+  }
+</script>
+
+{#if project.sidebarOpen}
+  <aside class="sidepanel">
+    <input
+      bind:this={fileInputEl}
+      type="file"
+      accept="audio/*"
+      multiple
+      class="hidden-input"
+      onchange={handleFileImport}
+    />
+
+    <!-- Panel Header -->
+    <div class="panel-header">
+      <h2 class="panel-title">
+        {#if project.sidebarTab === 'add'}
+          Add Track
+        {:else if project.sidebarTab === 'sounds'}
+          Sounds & Packs
+        {:else if project.sidebarTab === 'instruments'}
+          Instruments
+        {:else if project.sidebarTab === 'inspector'}
+          Sound Settings
+        {:else if project.sidebarTab === 'fx'}
+          Track FX
+        {:else}
+          Studio Settings
+        {/if}
+      </h2>
+      <button
+        class="close-btn"
+        onclick={() => (project.sidebarOpen = false)}
+        title="Collapse Panel"
+      >
+        <Icons name="close" size={15} />
+      </button>
+    </div>
+
+    <div class="panel-body">
+      <!-- 1. SOUND SETTINGS / CLIP INSPECTOR (Ref 1 & 2 style) -->
+      {#if project.sidebarTab === 'inspector'}
+        {#if project.selectedClip}
+          {@const clip = project.selectedClip}
+          <div class="clip-badge">
+            <span class="clip-name">{clip.name}</span>
+            <button
+              class="danger-icon"
+              onclick={() => project.deleteSelectedClip()}
+              title="Delete Clip"
+            >
+              <Icons name="trash" size={14} />
+            </button>
+          </div>
+
+          <section class="group">
+            <div class="group-label">Audio</div>
+            <div class="slider-row">
+              <span class="row-icon"><Icons name="headphones" size={15} /></span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={dbToPercent(clip.gainDb)}
+                oninput={(e) =>
+                  project.updateSelectedClip({
+                    gainDb: percentToDb(Number((e.target as HTMLInputElement).value)),
+                  })}
+              />
+              <span class="val mono">{clip.gainDb >= 0 ? '+' : ''}{clip.gainDb.toFixed(1)} dB</span>
+            </div>
+          </section>
+
+          <section class="group">
+            <div class="group-label">Speed</div>
+            <div class="pill-row">
+              {#each speedPresets as spd}
+                <button
+                  class="speed-pill mono"
+                  class:active={Math.abs(clip.speed - spd) < 0.01}
+                  onclick={() => project.updateSelectedClip({ speed: spd })}
+                >
+                  {spd.toFixed(1)}x
+                </button>
+              {/each}
+            </div>
+          </section>
+
+          <section class="group">
+            <div class="group-label">Duration</div>
+            <div class="range-pair">
+              <div class="info-pill mono">{formatSec(clip.startTime)}</div>
+              <span class="range-dash">—</span>
+              <div class="info-pill mono">{formatSec(clip.startTime + clip.duration)}</div>
+            </div>
+          </section>
+
+          <section class="group">
+            <div class="group-label">Effects</div>
+            <div class="toggle-card">
+              <div class="toggle-left">
+                <Icons name="fadeIn" size={15} />
+                <span>Fade In</span>
+              </div>
+              <button
+                class="switch"
+                class:on={clip.fadeIn > 0}
+                onclick={() =>
+                  project.updateSelectedClip({ fadeIn: clip.fadeIn > 0 ? 0 : 0.35 })}
+                aria-label="Toggle Fade In"
+              >
+                <span class="knob"></span>
+              </button>
+            </div>
+
+            <div class="toggle-card">
+              <div class="toggle-left">
+                <Icons name="fadeOut" size={15} />
+                <span>Fade Out</span>
+              </div>
+              <button
+                class="switch"
+                class:on={clip.fadeOut > 0}
+                onclick={() =>
+                  project.updateSelectedClip({ fadeOut: clip.fadeOut > 0 ? 0 : 0.35 })}
+                aria-label="Toggle Fade Out"
+              >
+                <span class="knob"></span>
+              </button>
+            </div>
+
+            <div class="toggle-card">
+              <div class="toggle-left">
+                <Icons name="reverse" size={15} />
+                <span>Reverse</span>
+              </div>
+              <button
+                class="switch"
+                class:on={clip.reversed}
+                onclick={() => project.updateSelectedClip({ reversed: !clip.reversed })}
+                aria-label="Toggle Reverse"
+              >
+                <span class="knob"></span>
+              </button>
+            </div>
+          </section>
+        {:else if project.selectedTrack}
+          {@const track = project.selectedTrack}
+          <section class="group">
+            <div class="group-label">Selected Track</div>
+            <div class="clip-badge">
+              <span class="track-swatch" style:background={track.color}></span>
+              <span class="clip-name">{track.name}</span>
+            </div>
+          </section>
+
+          <section class="group">
+            <div class="group-label">Volume</div>
+            <div class="slider-row">
+              <span class="row-icon"><Icons name="volume" size={15} /></span>
+              <input
+                type="range"
+                min="-48"
+                max="6"
+                step="0.5"
+                value={track.volumeDb}
+                oninput={(e) =>
+                  project.setTrackVolumeDb(track.id, Number((e.target as HTMLInputElement).value))}
+              />
+              <span class="val mono">{track.volumeDb.toFixed(1)} dB</span>
+            </div>
+          </section>
+
+          <section class="group">
+            <div class="group-label">Pan</div>
+            <div class="slider-row">
+              <span class="val mono" style:min-width="24px">L</span>
+              <input
+                type="range"
+                min="-1"
+                max="1"
+                step="0.05"
+                value={track.pan}
+                oninput={(e) =>
+                  project.setTrackPan(track.id, Number((e.target as HTMLInputElement).value))}
+              />
+              <span class="val mono">
+                {track.pan === 0
+                  ? 'C'
+                  : track.pan < 0
+                    ? `${Math.round(Math.abs(track.pan) * 100)}L`
+                    : `${Math.round(track.pan * 100)}R`}
+              </span>
+            </div>
+          </section>
+
+          <div class="empty-hint">
+            Select a clip on the timeline or click <strong>Load Demo</strong> to edit clip speed, gain, and fades.
+          </div>
+        {/if}
+
+      <!-- 2. ADD TRACK (Ref 4 tactile pill grid) -->
+      {:else if project.sidebarTab === 'add'}
+        <section class="group">
+          <div class="group-label">Quick Create</div>
+          <div class="pill-grid">
+            <button class="launch-pill blue" onclick={() => project.addTrack('instrument', 'Poly Synth')}>
+              <Icons name="piano" size={16} />
+              <span>Poly Synth</span>
+            </button>
+            <button class="launch-pill red" onclick={() => project.addTrack('drums', 'Drum Machine')}>
+              <Icons name="sparkles" size={16} />
+              <span>Drum Kit</span>
+            </button>
+            <button class="launch-pill amber" onclick={() => project.addTrack('instrument', 'Electric Keys')}>
+              <Icons name="piano" size={16} />
+              <span>Keys</span>
+            </button>
+            <button class="launch-pill green" onclick={() => project.addTrack('audio', 'Audio / Mic')}>
+              <Icons name="headphones" size={16} />
+              <span>Audio</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="group">
+          <div class="group-label">Import Media</div>
+          <button class="action-card" onclick={() => fileInputEl?.click()}>
+            <Icons name="upload" size={16} />
+            <div>
+              <div class="card-title">Import Audio File</div>
+              <div class="card-sub">WAV, MP3, OGG, FLAC — or drag onto timeline</div>
+            </div>
+          </button>
+        </section>
+
+      <!-- 3. SOUNDS & SAMPLE PACKS (Phase 5 Preview) -->
+      {:else if project.sidebarTab === 'sounds'}
+        <div class="phase-card">
+          <div class="phase-tag">Phase 5</div>
+          <h3>BandLab-Style Sample Packs</h3>
+          <p>
+            Curated Lo-Fi, Trap 808, House, and Indie Pop loops with instant audition and auto-BPM sync will live here.
+          </p>
+          <button class="secondary-btn" onclick={() => fileInputEl?.click()}>
+            <Icons name="upload" size={14} />
+            <span>Import Local Audio Now</span>
+          </button>
+        </div>
+
+      <!-- 4. BUILT-IN INSTRUMENTS (Phase 4 Preview) -->
+      {:else if project.sidebarTab === 'instruments'}
+        <div class="phase-card">
+          <div class="phase-tag">Phase 4</div>
+          <h3>Built-in Web Instruments</h3>
+          <p>
+            Polyphonic Synth, Electric Keys, 808/909 Drum Machine, and Pluck Bass — playable with QWERTY & Web MIDI.
+          </p>
+          <button class="secondary-btn" onclick={() => project.addTrack('instrument', 'Poly Synth')}>
+            <Icons name="plus" size={14} />
+            <span>Add Instrument Track</span>
+          </button>
+        </div>
+
+      <!-- 5. TRACK FX (Phase 3 Preview) -->
+      {:else if project.sidebarTab === 'fx'}
+        <div class="phase-card">
+          <div class="phase-tag">Phase 3</div>
+          <h3>Per-Track FX Rack</h3>
+          <p>
+            Insert 3-Band EQ, Tempo-Synced Stereo Delay, Convolution Reverb, Compressor, and Warm Overdrive per track.
+          </p>
+        </div>
+
+      <!-- 6. STUDIO SETTINGS -->
+      {:else if project.sidebarTab === 'settings'}
+        <section class="group">
+          <div class="group-label">Master Output</div>
+          <div class="slider-row">
+            <span class="row-icon"><Icons name="volume" size={15} /></span>
+            <input
+              type="range"
+              min="-48"
+              max="6"
+              step="0.5"
+              value={project.masterVolumeDb}
+              oninput={(e) =>
+                project.setMasterVolumeDb(Number((e.target as HTMLInputElement).value))}
+            />
+            <span class="val mono">{project.masterVolumeDb.toFixed(1)} dB</span>
+          </div>
+
+          <div class="toggle-card">
+            <div class="toggle-left">
+              <span>Master Mute</span>
+            </div>
+            <button
+              class="switch"
+              class:on={project.masterMute}
+              onclick={() => project.toggleMasterMute()}
+              aria-label="Toggle Master Mute"
+            >
+              <span class="knob"></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="group">
+          <div class="group-label">Grid Snap</div>
+          <div class="pill-row">
+            {#each [
+              { label: 'Bar', val: 4 },
+              { label: '1/4', val: 1 },
+              { label: '1/8', val: 0.5 },
+              { label: '1/16', val: 0.25 },
+            ] as div}
+              <button
+                class="speed-pill mono"
+                class:active={project.snapDivision === div.val}
+                onclick={() => (project.snapDivision = div.val)}
+              >
+                {div.label}
+              </button>
+            {/each}
+          </div>
+        </section>
+      {/if}
+    </div>
+  </aside>
+{/if}
+
+<style>
+  .sidepanel {
+    width: var(--sidebar-width);
+    background: var(--bg-panel);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+
+  .hidden-input {
+    display: none;
+  }
+
+  .panel-header {
+    height: 46px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+
+  .panel-title {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .close-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: var(--radius-xs);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+  }
+
+  .close-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .panel-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .clip-badge {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+  }
+
+  .track-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .clip-name {
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+  }
+
+  .danger-icon {
+    color: var(--text-muted);
+    padding: 3px;
+    border-radius: var(--radius-xs);
+  }
+
+  .danger-icon:hover {
+    color: var(--accent-red);
+    background: var(--accent-red-soft);
+  }
+
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .group-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .slider-row input[type='range'] {
+    flex: 1;
+  }
+
+  .row-icon {
+    color: var(--text-secondary);
+    display: inline-flex;
+  }
+
+  .val {
+    font-size: 11px;
+    color: var(--text-secondary);
+    min-width: 52px;
+    text-align: right;
+  }
+
+  .pill-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+
+  .speed-pill {
+    height: 32px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    font-size: 12px;
+    color: var(--text-secondary);
+    transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+  }
+
+  .speed-pill:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .speed-pill.active {
+    border-color: var(--border-selected);
+    color: var(--text-primary);
+    background: var(--bg-elevated);
+  }
+
+  .range-pair {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .info-pill {
+    flex: 1;
+    height: 34px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .range-dash {
+    color: var(--text-muted);
+  }
+
+  .toggle-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 10px 12px;
+  }
+
+  .toggle-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--text-primary);
+    font-size: 13px;
+  }
+
+  .switch {
+    width: 36px;
+    height: 20px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-active);
+    position: relative;
+    transition: background 0.15s ease;
+  }
+
+  .switch.on {
+    background: var(--accent-blue);
+  }
+
+  .knob {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--text-primary);
+    transition: transform 0.15s ease;
+  }
+
+  .switch.on .knob {
+    transform: translateX(16px);
+  }
+
+  /* Ref 4 tactile pill grid */
+  .pill-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .launch-pill {
+    height: 52px;
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border-subtle);
+    transition: transform 0.1s ease, filter 0.14s ease;
+  }
+
+  .launch-pill:hover {
+    filter: brightness(1.08);
+    transform: translateY(-1px);
+  }
+
+  .launch-pill.blue {
+    background: rgba(122, 179, 255, 0.16);
+    color: var(--accent-blue);
+    border-color: rgba(122, 179, 255, 0.28);
+  }
+
+  .launch-pill.red {
+    background: rgba(242, 95, 92, 0.16);
+    color: #ff8582;
+    border-color: rgba(242, 95, 92, 0.28);
+  }
+
+  .launch-pill.amber {
+    background: rgba(244, 196, 93, 0.15);
+    color: var(--accent-amber);
+    border-color: rgba(244, 196, 93, 0.26);
+  }
+
+  .launch-pill.green {
+    background: rgba(124, 230, 143, 0.14);
+    color: var(--accent-green);
+    border-color: rgba(124, 230, 143, 0.26);
+  }
+
+  .action-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    text-align: left;
+    padding: 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+
+  .action-card:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+  }
+
+  .card-title {
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .card-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  .phase-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .phase-tag {
+    align-self: flex-start;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 3px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-blue-soft);
+    color: var(--accent-blue);
+  }
+
+  .phase-card h3 {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .phase-card p {
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  .secondary-btn {
+    margin-top: 4px;
+    height: 34px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--border-default);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .secondary-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+  }
+
+  .empty-hint {
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.5;
+    padding: 12px;
+    border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px dashed var(--border-subtle);
+  }
+</style>

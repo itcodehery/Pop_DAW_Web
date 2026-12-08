@@ -1,0 +1,71 @@
+import { dbToGain } from './types';
+
+export class TrackNode {
+  readonly id: string;
+  private ctx: AudioContext;
+  readonly input: GainNode;
+  private volumeGain: GainNode;
+  private panner: StereoPannerNode;
+  private muteGain: GainNode;
+  private analyser: AnalyserNode;
+  private meterData: Float32Array<ArrayBuffer>;
+  private smoothedLevel = 0;
+
+  constructor(id: string, ctx: AudioContext, destination: AudioNode) {
+    this.id = id;
+    this.ctx = ctx;
+
+    this.input = ctx.createGain();
+    this.volumeGain = ctx.createGain();
+    this.panner = ctx.createStereoPanner();
+    this.muteGain = ctx.createGain();
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 256;
+    this.meterData = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
+
+    this.input.connect(this.volumeGain);
+    this.volumeGain.connect(this.panner);
+    this.panner.connect(this.muteGain);
+    this.muteGain.connect(this.analyser);
+    this.analyser.connect(destination);
+  }
+
+  setVolumeDb(db: number): void {
+    const gain = dbToGain(db);
+    this.volumeGain.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.015);
+  }
+
+  setPan(pan: number): void {
+    const clamped = Math.max(-1, Math.min(1, pan));
+    this.panner.pan.setTargetAtTime(clamped, this.ctx.currentTime, 0.015);
+  }
+
+  setAudible(audible: boolean): void {
+    this.muteGain.gain.setTargetAtTime(audible ? 1 : 0, this.ctx.currentTime, 0.01);
+  }
+
+  /** Returns a smoothed 0..1 peak level for real-time track meters. */
+  getLevel(): number {
+    this.analyser.getFloatTimeDomainData(this.meterData);
+    let peak = 0;
+    for (let i = 0; i < this.meterData.length; i++) {
+      const abs = Math.abs(this.meterData[i]);
+      if (abs > peak) peak = abs;
+    }
+    const clamped = Math.min(1, peak * 1.15);
+    this.smoothedLevel =
+      clamped > this.smoothedLevel
+        ? clamped
+        : this.smoothedLevel * 0.86 + clamped * 0.14;
+    if (this.smoothedLevel < 0.001) this.smoothedLevel = 0;
+    return this.smoothedLevel;
+  }
+
+  dispose(): void {
+    this.input.disconnect();
+    this.volumeGain.disconnect();
+    this.panner.disconnect();
+    this.muteGain.disconnect();
+    this.analyser.disconnect();
+  }
+}
