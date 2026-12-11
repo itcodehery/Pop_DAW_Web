@@ -1,23 +1,40 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { project } from '../state/project.svelte';
-  import { midiToNoteName, type MidiNote } from '../audio/types';
+  import { DRUM_PADS, midiToNoteName, type MidiNote } from '../audio/types';
+  import CustomSelect from './ui/CustomSelect.svelte';
+
+  const snapOptions = [
+    { value: 'off', label: 'Snap: Off' },
+    { value: '4', label: '1 Bar' },
+    { value: '2', label: '1/2' },
+    { value: '1', label: '1/4' },
+    { value: '0.5', label: '1/8' },
+    { value: '0.25', label: '1/16' },
+    { value: '0.125', label: '1/32' },
+  ];
 
   const HIGHEST_PITCH = 84; // C6
   const LOWEST_PITCH = 36;  // C2
-  const ROW_COUNT = HIGHEST_PITCH - LOWEST_PITCH + 1;
   const ROW_H = 20;
   const KEYS_W = 64;
   const RULER_H = 24;
   const EDGE_HIT_PX = 8;
+  const VEL_LANE_H = 66;
 
   type NoteDrag =
     | null
     | {
-        type: 'move';
-        noteId: string;
+        type: 'scrubPlayhead';
+      }
+    | {
+        type: 'moveGroup';
+        anchorNoteId: string;
+        anchorStartBeat: number;
+        anchorStartPitch: number;
         grabBeatOffset: number;
-        lastPitch: number;
+        lastDeltaPitch: number;
+        initialPositions: Map<string, { startBeat: number; pitch: number }>;
       }
     | {
         type: 'resizeRight';
@@ -33,17 +50,31 @@
         type: 'drawStretch';
         noteId: string;
         startBeat: number;
+      }
+    | {
+        type: 'marquee';
+        startX: number;
+        startY: number;
+        curX: number;
+        curY: number;
+        additive: boolean;
+        baseSelection: string[];
       };
+
+  const drumMap = new Map(DRUM_PADS.map((p) => [p.pitch, p.short]));
 
   let wrapEl = $state<HTMLDivElement | null>(null);
   let canvasEl = $state<HTMLCanvasElement | null>(null);
+  let velCanvasEl = $state<HTMLCanvasElement | null>(null);
   let width = $state(640);
   let height = $state(240);
   let pixelsPerBeat = $state(88);
   let scrollX = $state(0);
   let scrollY = $state((HIGHEST_PITCH - 72) * ROW_H);
-  let drawMode = $state(true);
+  let foldEnabled = $state(false);
+  let showVelocityLane = $state(true);
   let drag = $state<NoteDrag>(null);
+  let velDragging = $state(false);
   let hoverNoteId = $state<string | null>(null);
   let hoverPitch = $state<number | null>(null);
   let cursorStyle = $state('crosshair');
@@ -55,8 +86,33 @@
       ? project.tracks.find((t) => t.id === activeClip.trackId) ?? null
       : project.selectedTrack,
   );
-  let selectedNote = $derived(
-    activeClip?.notes.find((n) => n.id === project.selectedMidiNoteId) ?? null,
+  let isDrumTrack = $derived(activeTrack?.type === 'drums');
+
+  // Visible pitch rows (all 49 pitches normally, or folded to only used pitches!)
+  let visiblePitches = $derived.by<number[]>(() => {
+    if (foldEnabled && activeClip && activeClip.notes.length > 0) {
+      const unique = Array.from(new Set(activeClip.notes.map((n) => n.pitch))).sort(
+        (a, b) => b - a,
+      );
+      return unique;
+    }
+    const all: number[] = [];
+    for (let p = HIGHEST_PITCH; p >= LOWEST_PITCH; p--) {
+      all.push(p);
+    }
+    return all;
+  });
+
+  let selectedNotes = $derived(
+    activeClip
+      ? activeClip.notes.filter((n) => project.selectedMidiNoteIds.includes(n.id))
+      : [],
+  );
+
+  let avgSelectedVel = $derived(
+    selectedNotes.length > 0
+      ? selectedNotes.reduce((sum, n) => sum + n.velocity, 0) / selectedNotes.length
+      : 0.85,
   );
 
   onMount(() => {
@@ -64,7 +120,7 @@
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         width = Math.max(240, Math.floor(entry.contentRect.width));
-        height = Math.max(120, Math.floor(entry.contentRect.height));
+        height = Math.max(110, Math.floor(entry.contentRect.height));
       }
     });
     ro.observe(wrapEl);
@@ -75,30 +131,35 @@
     return [1, 3, 6, 8, 10].includes(pitch % 12);
   }
 
+  function pitchToRowIdx(pitch: number): number {
+    return visiblePitches.indexOf(pitch);
+  }
+
   function pitchToY(pitch: number): number {
-    return Math.round(RULER_H + (HIGHEST_PITCH - pitch) * ROW_H - scrollY);
+    const idx = pitchToRowIdx(pitch);
+    if (idx === -1) return -999;
+    return Math.round(RULER_H + idx * ROW_H - scrollY);
   }
 
   function yToPitch(y: number): number {
     const idx = Math.floor((y - RULER_H + scrollY) / ROW_H);
-    return Math.max(LOWEST_PITCH, Math.min(HIGHEST_PITCH, HIGHEST_PITCH - idx));
+    const clamped = Math.max(0, Math.min(visiblePitches.length - 1, idx));
+    return visiblePitches[clamped] ?? 60;
   }
 
-  /** Floor-snap so clicking inside a grid cell places the note IN that cell, never ahead. */
   function snapBeatFloor(beat: number, bypass: boolean): number {
     if (!project.snapEnabled || bypass) return Math.max(0, beat);
     const step = Math.min(1, project.snapDivision);
     return Math.max(0, Math.floor(beat / step) * step);
   }
 
-  /** Nearest-snap for moving existing notes. */
   function snapBeatNearest(beat: number, bypass: boolean): number {
     if (!project.snapEnabled || bypass) return Math.max(0, beat);
     const step = Math.min(1, project.snapDivision);
     return Math.max(0, Math.round(beat / step) * step);
   }
 
-  // Draw crisp HiDPI Piano Roll
+  // Draw Main Piano Roll Canvas
   $effect(() => {
     const canvas = canvasEl;
     const clip = activeClip;
@@ -114,10 +175,11 @@
     const ppb = pixelsPerBeat;
     const sX = scrollX;
     const sY = scrollY;
+    const rows = visiblePitches;
     const clipBeats = Math.max(1, clip.duration / project.beatDurationSeconds);
-    const trackColor = activeTrack?.color ?? '#7ab3ff';
+    const trackColor = activeTrack?.color ?? '#a5c0ff';
     const liveNotes = project.activeLiveNotes;
-    const selId = project.selectedMidiNoteId;
+    const selSet = new Set(project.selectedMidiNoteIds);
     const hovId = hoverNoteId;
     const hovPitch = hoverPitch;
     const activeDrag = drag;
@@ -125,7 +187,7 @@
       (project.positionSeconds - clip.startTime) / project.beatDurationSeconds;
 
     // 1. Background
-    ctx.fillStyle = '#141417';
+    ctx.fillStyle = '#17151d';
     ctx.fillRect(0, 0, width, height);
 
     ctx.save();
@@ -134,12 +196,13 @@
     ctx.clip();
 
     // Row striping
-    for (let p = LOWEST_PITCH; p <= HIGHEST_PITCH; p++) {
-      const y = Math.round(RULER_H + (HIGHEST_PITCH - p) * ROW_H - sY);
+    for (let idx = 0; idx < rows.length; idx++) {
+      const p = rows[idx];
+      const y = Math.round(RULER_H + idx * ROW_H - sY);
       if (y + ROW_H < RULER_H || y > height) continue;
 
       if (hovPitch === p) {
-        ctx.fillStyle = 'rgba(122, 179, 255, 0.06)';
+        ctx.fillStyle = 'rgba(165, 192, 255, 0.06)';
         ctx.fillRect(KEYS_W, y, width - KEYS_W, ROW_H);
       } else if (isBlackKey(p)) {
         ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
@@ -167,21 +230,23 @@
       ctx.fillRect(Math.max(KEYS_W, clipEndX), RULER_H, width - clipEndX, height - RULER_H);
     }
 
-    // Vertical beat & gridlines
-    const stepBeats = Math.min(0.5, project.snapDivision);
-    const totalCols = Math.ceil((width - KEYS_W + sX) / (ppb * stepBeats));
+    // Vertical gridlines honoring selected snap level (down to 1/16 & 1/32)
+    const stepBeats = project.snapEnabled ? Math.min(1, project.snapDivision) : 0.25;
+    const stepPx = stepBeats * ppb;
+    const drawStep = stepPx >= 10 ? stepBeats : stepBeats * 2;
+    const totalCols = Math.ceil((width - KEYS_W + sX) / (ppb * drawStep));
     for (let c = 0; c <= totalCols; c++) {
-      const beat = c * stepBeats;
+      const beat = c * drawStep;
       const x = Math.round(KEYS_W + beat * ppb - sX) + 0.5;
       if (x < KEYS_W) continue;
       const isBar = Math.abs(beat % project.timeSigNumerator) < 0.001;
       const isBeat = Math.abs(beat % 1) < 0.001;
 
       ctx.strokeStyle = isBar
-        ? 'rgba(255, 255, 255, 0.14)'
+        ? 'rgba(255, 255, 255, 0.15)'
         : isBeat
-          ? 'rgba(255, 255, 255, 0.07)'
-          : 'rgba(255, 255, 255, 0.025)';
+          ? 'rgba(255, 255, 255, 0.075)'
+          : 'rgba(255, 255, 255, 0.028)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x, RULER_H);
@@ -191,23 +256,31 @@
 
     // MIDI Notes
     for (const note of clip.notes) {
+      const nyBase = pitchToY(note.pitch);
+      if (nyBase === -999) continue;
       const nx = Math.round(KEYS_W + note.startBeat * ppb - sX);
       const nw = Math.max(8, Math.round(note.durationBeats * ppb) - 1);
-      const ny = pitchToY(note.pitch) + 2;
+      const ny = nyBase + 2;
       const nh = ROW_H - 4;
       if (nx + nw < KEYS_W || nx > width || ny + nh < RULER_H || ny > height) continue;
 
-      const isSel = note.id === selId;
+      const isSel = selSet.has(note.id);
       const isHov = note.id === hovId;
-      const isDraggingThis = activeDrag && activeDrag.noteId === note.id;
+      const isMuted = Boolean(note.muted);
+      const isDraggingThis =
+        activeDrag &&
+        ((activeDrag.type === 'moveGroup' && selSet.has(note.id)) ||
+          (activeDrag.type !== 'moveGroup' &&
+            activeDrag.type !== 'marquee' &&
+            activeDrag.noteId === note.id));
 
       ctx.save();
       if (isDraggingThis) {
-        ctx.shadowColor = 'rgba(122, 179, 255, 0.45)';
+        ctx.shadowColor = 'rgba(165, 192, 255, 0.45)';
         ctx.shadowBlur = 10;
       }
 
-      ctx.globalAlpha = isDraggingThis ? 1 : 0.55 + note.velocity * 0.45;
+      ctx.globalAlpha = isMuted ? 0.25 : isDraggingThis ? 1 : 0.42 + note.velocity * 0.58;
       ctx.fillStyle = trackColor;
       ctx.beginPath();
       ctx.roundRect(nx, ny, nw, nh, 4);
@@ -217,27 +290,45 @@
       // Border
       ctx.beginPath();
       ctx.roundRect(nx + 0.5, ny + 0.5, nw - 1, nh - 1, 4);
+      if (isMuted) ctx.setLineDash([3, 2]);
       ctx.strokeStyle = isSel
         ? '#ffffff'
         : isHov
-          ? 'rgba(255, 255, 255, 0.7)'
+          ? 'rgba(255, 255, 255, 0.72)'
           : 'rgba(0, 0, 0, 0.5)';
       ctx.lineWidth = isSel ? 1.5 : 1;
       ctx.stroke();
+      ctx.setLineDash([]);
 
-      // Visible edge resize grips when hovered or selected
+      // Edge resize grips
       if ((isSel || isHov) && nw > 18) {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
         ctx.fillRect(nx + 2.5, ny + 4, 2, nh - 8);
         ctx.fillRect(nx + nw - 4.5, ny + 4, 2, nh - 8);
       }
 
-      // Note name label
+      // Note name
       if (nw > 28) {
-        ctx.fillStyle = '#111113';
+        ctx.fillStyle = isMuted ? '#b9b0cc' : '#1e1b26';
         ctx.font = '600 10px "JetBrains Mono", monospace';
-        ctx.fillText(midiToNoteName(note.pitch), nx + 7, ny + nh - 4);
+        const lbl = isDrumTrack
+          ? (drumMap.get(note.pitch) ?? midiToNoteName(note.pitch))
+          : midiToNoteName(note.pitch);
+        ctx.fillText(lbl, nx + 7, ny + nh - 4);
       }
+    }
+
+    // Marquee selection box
+    if (activeDrag && activeDrag.type === 'marquee') {
+      const mx = Math.min(activeDrag.startX, activeDrag.curX);
+      const my = Math.min(activeDrag.startY, activeDrag.curY);
+      const mw = Math.abs(activeDrag.curX - activeDrag.startX);
+      const mh = Math.abs(activeDrag.curY - activeDrag.startY);
+      ctx.fillStyle = 'rgba(165, 192, 255, 0.14)';
+      ctx.fillRect(mx, my, mw, mh);
+      ctx.strokeStyle = '#a5c0ff';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(mx + 0.5, my + 0.5, mw, mh);
     }
 
     // Playhead
@@ -255,67 +346,69 @@
 
     ctx.restore();
 
-    // 2. Crisp Vector Piano Keys (integer-aligned, realistic raised black keys)
+    // 2. Crisp Vector Piano Keys (or Drum Pad Labels)
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, RULER_H, KEYS_W, height - RULER_H);
     ctx.clip();
 
-    // Base dark backing
-    ctx.fillStyle = '#18181c';
+    ctx.fillStyle = '#1e1b26';
     ctx.fillRect(0, RULER_H, KEYS_W, height - RULER_H);
 
-    // Draw every key row cleanly
-    for (let p = LOWEST_PITCH; p <= HIGHEST_PITCH; p++) {
-      const y = Math.round(RULER_H + (HIGHEST_PITCH - p) * ROW_H - sY);
+    for (let idx = 0; idx < rows.length; idx++) {
+      const p = rows[idx];
+      const y = Math.round(RULER_H + idx * ROW_H - sY);
       if (y + ROW_H < RULER_H || y > height) continue;
 
       const black = isBlackKey(p);
       const lit = liveNotes.includes(p);
       const isHovRow = hovPitch === p;
+      const drumLbl = isDrumTrack ? drumMap.get(p) : undefined;
 
-      if (!black) {
-        ctx.fillStyle = lit
-          ? '#7ab3ff'
-          : isHovRow
-            ? '#f0f0f5'
-            : '#e2e2ea';
+      if (drumLbl) {
+        ctx.fillStyle = lit ? '#a5c0ff' : isHovRow ? '#393348' : '#2b2637';
         ctx.fillRect(0, y, KEYS_W - 2, ROW_H - 1);
-
-        // Subtle separator line
-        ctx.fillStyle = '#26262c';
+        ctx.fillStyle = lit ? '#1e1b26' : '#f6f1fb';
+        ctx.font = '700 10px "JetBrains Mono", monospace';
+        ctx.fillText(drumLbl, 8, y + ROW_H - 6);
+        ctx.fillStyle = '#857d9a';
+        ctx.font = '500 9px "JetBrains Mono", monospace';
+        ctx.fillText(midiToNoteName(p), KEYS_W - 24, y + ROW_H - 6);
+      } else if (!black) {
+        ctx.fillStyle = lit ? '#a5c0ff' : isHovRow ? '#f8f4fc' : '#efe9f6';
+        ctx.fillRect(0, y, KEYS_W - 2, ROW_H - 1);
+        ctx.fillStyle = '#2a2536';
         ctx.fillRect(0, y + ROW_H - 1, KEYS_W - 1, 1);
 
-        if (p % 12 === 0) {
-          ctx.fillStyle = lit ? '#111113' : '#27272d';
+        if (p % 12 === 0 || foldEnabled) {
+          ctx.fillStyle = lit ? '#1e1b26' : '#302b3d';
           ctx.font = '700 10px "JetBrains Mono", monospace';
           ctx.fillText(midiToNoteName(p), KEYS_W - 24, y + ROW_H - 6);
         }
       } else {
-        // White backing behind right tip of black key row
-        ctx.fillStyle = '#d4d4de';
+        ctx.fillStyle = '#ddd5eb';
         ctx.fillRect(0, y, KEYS_W - 2, ROW_H);
-
-        // Raised rounded black key on left 64%
         const bkW = Math.round((KEYS_W - 2) * 0.64);
-        ctx.fillStyle = lit ? '#7ab3ff' : isHovRow ? '#2c2c34' : '#1b1b20';
+        ctx.fillStyle = lit ? '#a5c0ff' : isHovRow ? '#393348' : '#1f1c28';
         ctx.beginPath();
         ctx.roundRect(0, y + 1, bkW, ROW_H - 2, [0, 3, 3, 0]);
         ctx.fill();
-
-        // Subtle top bevel highlight
         ctx.fillStyle = lit ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.08)';
         ctx.fillRect(0, y + 1, bkW - 2, 1);
+        if (foldEnabled) {
+          ctx.fillStyle = '#ddd5eb';
+          ctx.font = '600 9px "JetBrains Mono", monospace';
+          ctx.fillText(midiToNoteName(p), 5, y + ROW_H - 6);
+        }
       }
     }
 
-    // Clean vertical divider between keys and grid
     ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.fillRect(KEYS_W - 1, RULER_H, 1, height - RULER_H);
     ctx.restore();
 
     // 3. Top Beat Ruler
-    ctx.fillStyle = '#18181b';
+    ctx.fillStyle = '#1e1b26';
     ctx.fillRect(0, 0, width, RULER_H);
 
     const maxBeats = Math.ceil((width - KEYS_W + sX) / ppb);
@@ -330,7 +423,7 @@
       ctx.stroke();
 
       if (isBar) {
-        ctx.fillStyle = '#a1a1aa';
+        ctx.fillStyle = '#b9b0cc';
         ctx.font = '500 10px "JetBrains Mono", monospace';
         ctx.fillText(String(Math.floor(b / project.timeSigNumerator) + 1), x + 5, 16);
       }
@@ -341,6 +434,84 @@
     ctx.moveTo(0, RULER_H - 0.5);
     ctx.lineTo(width, RULER_H - 0.5);
     ctx.stroke();
+
+    // Playhead cap handle in the Piano Roll ruler (draggable!)
+    if (playheadBeat >= -0.5 && playheadBeat <= clipBeats + 4) {
+      const px = Math.round(KEYS_W + playheadBeat * ppb - sX) + 0.5;
+      if (px >= KEYS_W - 6 && px <= width + 6) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.roundRect(px - 5, RULER_H - 12, 10, 11, 3);
+        ctx.fill();
+      }
+    }
+  });
+
+  // Draw Interactive Velocity Lollipop Lane
+  $effect(() => {
+    const canvas = velCanvasEl;
+    const clip = activeClip;
+    if (!canvas || !clip || !showVelocityLane) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(VEL_LANE_H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const ppb = pixelsPerBeat;
+    const sX = scrollX;
+    const trackColor = activeTrack?.color ?? '#a5c0ff';
+    const selSet = new Set(project.selectedMidiNoteIds);
+
+    ctx.fillStyle = '#17151d';
+    ctx.fillRect(0, 0, width, VEL_LANE_H);
+
+    // Left label box
+    ctx.fillStyle = '#1e1b26';
+    ctx.fillRect(0, 0, KEYS_W, VEL_LANE_H);
+    ctx.fillStyle = '#857d9a';
+    ctx.font = '600 9px "JetBrains Mono", monospace';
+    ctx.fillText('VEL', 10, 16);
+    ctx.fillText('127', 38, 16);
+    ctx.fillText('0', 48, VEL_LANE_H - 6);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(KEYS_W - 1, 0, 1, VEL_LANE_H);
+
+    // Subtle mid reference line
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+    ctx.beginPath();
+    ctx.moveTo(KEYS_W, VEL_LANE_H * 0.5);
+    ctx.lineTo(width, VEL_LANE_H * 0.5);
+    ctx.stroke();
+
+    // Velocity stalks & lollipop heads
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(KEYS_W, 0, width - KEYS_W, VEL_LANE_H);
+    ctx.clip();
+
+    for (const note of clip.notes) {
+      const x = Math.round(KEYS_W + note.startBeat * ppb - sX) + 4;
+      if (x < KEYS_W - 8 || x > width + 8) continue;
+      const isSel = selSet.has(note.id);
+      const topY = Math.round(8 + (1 - note.velocity) * (VEL_LANE_H - 14));
+
+      ctx.strokeStyle = isSel ? '#ffffff' : trackColor;
+      ctx.globalAlpha = note.muted ? 0.22 : isSel ? 1 : 0.65;
+      ctx.lineWidth = isSel ? 2.5 : 2;
+      ctx.beginPath();
+      ctx.moveTo(x, VEL_LANE_H - 4);
+      ctx.lineTo(x, topY);
+      ctx.stroke();
+
+      ctx.fillStyle = isSel ? '#ffffff' : trackColor;
+      ctx.beginPath();
+      ctx.arc(x, topY, isSel ? 4.2 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   });
 
   function hitTestNote(
@@ -367,13 +538,13 @@
     return null;
   }
 
-  function updateDragHud(note: MidiNote) {
+  function updateDragHud(note: MidiNote, extra = '') {
     const nx = KEYS_W + note.startBeat * pixelsPerBeat - scrollX;
     const ny = pitchToY(note.pitch);
     dragHud = {
-      x: Math.max(KEYS_W + 8, Math.min(width - 130, nx)),
+      x: Math.max(KEYS_W + 8, Math.min(width - 150, nx)),
       y: Math.max(RULER_H + 4, ny - 26),
-      text: `${midiToNoteName(note.pitch)} · ${note.startBeat.toFixed(2)}b · ${note.durationBeats.toFixed(2)}b`,
+      text: `${midiToNoteName(note.pitch)} · ${note.startBeat.toFixed(2)}b · ${note.durationBeats.toFixed(2)}b${extra}`,
     };
   }
 
@@ -383,9 +554,19 @@
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    // Click on left piano keyboard -> audition live note
+    // Click on left piano keyboard -> audition + select all notes on that pitch (Ableton QoL)
     if (x < KEYS_W && y > RULER_H) {
       const pitch = yToPitch(y);
+      const rowNotes = activeClip.notes.filter((n) => n.pitch === pitch).map((n) => n.id);
+      if (rowNotes.length > 0) {
+        if (e.ctrlKey || e.metaKey || e.shiftKey) {
+          project.selectedMidiNoteIds = Array.from(
+            new Set([...project.selectedMidiNoteIds, ...rowNotes]),
+          );
+        } else {
+          project.selectedMidiNoteIds = rowNotes;
+        }
+      }
       void project.playLiveNoteOn(pitch, 0.85, activeClip.trackId);
       const onUp = () => {
         project.playLiveNoteOff(pitch, activeClip.trackId);
@@ -395,63 +576,139 @@
       return;
     }
 
+    // Click/drag in top beat ruler -> move timeline playhead directly!
+    if (y <= RULER_H && x >= KEYS_W) {
+      const rawBeat = Math.max(0, (x - KEYS_W + scrollX) / pixelsPerBeat);
+      const targetBeat = snapBeatNearest(rawBeat, e.altKey);
+      project.seek(activeClip.startTime + targetBeat * project.beatDurationSeconds);
+      drag = { type: 'scrubPlayhead' };
+      cursorStyle = 'ew-resize';
+      canvasEl.setPointerCapture(e.pointerId);
+      return;
+    }
+
     if (y <= RULER_H) return;
 
     const beat = Math.max(0, (x - KEYS_W + scrollX) / pixelsPerBeat);
     const hit = hitTestNote(x, y);
 
     if (hit) {
-      project.selectedMidiNoteId = hit.note.id;
-      project.pushHistory();
+      const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
+      const alreadySelected = project.selectedMidiNoteIds.includes(hit.note.id);
+
+      // Ctrl/Shift+Click toggles note in multi-selection
+      if (isMultiMod) {
+        if (alreadySelected) {
+          project.selectedMidiNoteIds = project.selectedMidiNoteIds.filter(
+            (id) => id !== hit.note.id,
+          );
+          return;
+        } else {
+          project.selectedMidiNoteIds = [...project.selectedMidiNoteIds, hit.note.id];
+        }
+      } else if (!alreadySelected) {
+        project.selectedMidiNoteIds = [hit.note.id];
+      }
+
       if (hit.zone === 'right') {
+        project.pushHistory();
         drag = {
           type: 'resizeRight',
           noteId: hit.note.id,
           noteStartBeat: hit.note.startBeat,
         };
         cursorStyle = 'ew-resize';
+        updateDragHud(hit.note);
       } else if (hit.zone === 'left') {
+        project.pushHistory();
         drag = {
           type: 'resizeLeft',
           noteId: hit.note.id,
           noteEndBeat: hit.note.startBeat + hit.note.durationBeats,
         };
         cursorStyle = 'ew-resize';
+        updateDragHud(hit.note);
       } else {
+        // Alt+Drag duplicates the entire selection on the fly!
+        let anchorNote = hit.note;
+        if (e.altKey) {
+          const dupes = project.duplicateMidiNotes(
+            activeClip.id,
+            project.selectedMidiNoteIds,
+            0,
+          );
+          const match = dupes.find(
+            (d) => d.pitch === hit.note.pitch && Math.abs(d.startBeat - hit.note.startBeat) < 0.001,
+          );
+          if (match) anchorNote = match;
+        } else {
+          project.pushHistory();
+        }
+
+        const initialPositions = new Map<string, { startBeat: number; pitch: number }>();
+        for (const n of activeClip.notes) {
+          if (project.selectedMidiNoteIds.includes(n.id)) {
+            initialPositions.set(n.id, { startBeat: n.startBeat, pitch: n.pitch });
+          }
+        }
+
         drag = {
-          type: 'move',
-          noteId: hit.note.id,
-          grabBeatOffset: beat - hit.note.startBeat,
-          lastPitch: hit.note.pitch,
+          type: 'moveGroup',
+          anchorNoteId: anchorNote.id,
+          anchorStartBeat: anchorNote.startBeat,
+          anchorStartPitch: anchorNote.pitch,
+          grabBeatOffset: beat - anchorNote.startBeat,
+          lastDeltaPitch: 0,
+          initialPositions,
         };
-        cursorStyle = 'grabbing';
+        cursorStyle = e.altKey ? 'copy' : 'grabbing';
+        updateDragHud(
+          anchorNote,
+          initialPositions.size > 1 ? ` (${initialPositions.size} notes)` : '',
+        );
       }
-      updateDragHud(hit.note);
+
       canvasEl.setPointerCapture(e.pointerId);
       return;
     }
 
-    // Empty cell in Draw mode -> place note IN clicked cell (floor-snap) & allow immediate length stretch!
-    if (drawMode) {
-      const pitch = yToPitch(y);
-      const startBeat = snapBeatFloor(beat, e.altKey);
-      const defaultDur = Math.min(1, project.snapDivision);
-      const created = project.addMidiNote(activeClip.id, pitch, startBeat, defaultDur, 0.85);
-      if (created) {
-        project.selectedMidiNoteId = created.id;
-        drag = {
-          type: 'drawStretch',
-          noteId: created.id,
-          startBeat,
-        };
-        cursorStyle = 'ew-resize';
-        updateDragHud(created);
-        canvasEl.setPointerCapture(e.pointerId);
-        void project.playLiveNoteOn(pitch, 0.8, activeClip.trackId);
-        window.setTimeout(() => project.playLiveNoteOff(pitch, activeClip.trackId), 150);
+    // Empty grid: Ctrl+Drag OR Select mode => Marquee Box Selection!
+    if (!project.pianoRollDrawMode || e.ctrlKey || e.metaKey || e.shiftKey) {
+      const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+      if (!additive) {
+        project.selectedMidiNoteIds = [];
       }
-    } else {
-      project.selectedMidiNoteId = null;
+      drag = {
+        type: 'marquee',
+        startX: x,
+        startY: y,
+        curX: x,
+        curY: y,
+        additive,
+        baseSelection: additive ? [...project.selectedMidiNoteIds] : [],
+      };
+      cursorStyle = 'crosshair';
+      canvasEl.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // Empty grid in Draw mode -> place note IN clicked cell (floor-snap) & stretch length
+    const pitch = yToPitch(y);
+    const startBeat = snapBeatFloor(beat, e.altKey);
+    const defaultDur = Math.min(1, project.snapDivision);
+    const created = project.addMidiNote(activeClip.id, pitch, startBeat, defaultDur, 0.85);
+    if (created) {
+      project.selectedMidiNoteIds = [created.id];
+      drag = {
+        type: 'drawStretch',
+        noteId: created.id,
+        startBeat,
+      };
+      cursorStyle = 'ew-resize';
+      updateDragHud(created);
+      canvasEl.setPointerCapture(e.pointerId);
+      void project.playLiveNoteOn(pitch, 0.8, activeClip.trackId);
+      window.setTimeout(() => project.playLiveNoteOff(pitch, activeClip.trackId), 150);
     }
   }
 
@@ -478,7 +735,7 @@
       0.85,
     );
     if (created) {
-      project.selectedMidiNoteId = created.id;
+      project.selectedMidiNoteIds = [created.id];
       void project.playLiveNoteOn(pitch, 0.8, activeClip.trackId);
       window.setTimeout(() => project.playLiveNoteOff(pitch, activeClip.trackId), 140);
     }
@@ -509,37 +766,78 @@
       }
       if (y <= RULER_H) {
         hoverNoteId = null;
-        cursorStyle = 'default';
+        cursorStyle = x >= KEYS_W ? 'pointer' : 'default';
         return;
       }
       const hit = hitTestNote(x, y);
       hoverNoteId = hit?.note.id ?? null;
       if (hit) {
-        cursorStyle = hit.zone === 'body' ? 'grab' : 'ew-resize';
+        cursorStyle =
+          hit.zone === 'body' ? (e.altKey ? 'copy' : 'grab') : 'ew-resize';
       } else {
-        cursorStyle = drawMode ? 'crosshair' : 'default';
+        cursorStyle = project.pianoRollDrawMode && !e.ctrlKey ? 'crosshair' : 'default';
       }
       return;
     }
 
     const beat = Math.max(0, (x - KEYS_W + scrollX) / pixelsPerBeat);
 
-    if (drag.type === 'move') {
+    if (drag.type === 'scrubPlayhead') {
+      const targetBeat = snapBeatNearest(beat, e.altKey);
+      project.seek(activeClip.startTime + targetBeat * project.beatDurationSeconds);
+      return;
+    }
+
+    if (drag.type === 'marquee') {
+      drag.curX = x;
+      drag.curY = y;
+      const minX = Math.min(drag.startX, drag.curX);
+      const maxX = Math.max(drag.startX, drag.curX);
+      const minY = Math.min(drag.startY, drag.curY);
+      const maxY = Math.max(drag.startY, drag.curY);
+
+      const inside: string[] = [];
+      for (const n of activeClip.notes) {
+        const nx = KEYS_W + n.startBeat * pixelsPerBeat - scrollX;
+        const nw = Math.max(8, n.durationBeats * pixelsPerBeat);
+        const ny = pitchToY(n.pitch);
+        if (nx + nw >= minX && nx <= maxX && ny + ROW_H >= minY && ny <= maxY) {
+          inside.push(n.id);
+        }
+      }
+      project.selectedMidiNoteIds = drag.additive
+        ? Array.from(new Set([...drag.baseSelection, ...inside]))
+        : inside;
+      return;
+    }
+
+    if (drag.type === 'moveGroup') {
       const nextPitch = yToPitch(y);
-      const nextStart = snapBeatNearest(beat - drag.grabBeatOffset, e.altKey);
-      project.updateMidiNote(activeClip.id, drag.noteId, {
-        pitch: nextPitch,
-        startBeat: nextStart,
-      });
-      const updated = activeClip.notes.find((n) => n.id === drag!.noteId);
-      if (updated) updateDragHud(updated);
-      if (nextPitch !== drag.lastPitch) {
-        drag.lastPitch = nextPitch;
+      const targetAnchorBeat = snapBeatNearest(beat - drag.grabBeatOffset, e.shiftKey);
+      const deltaBeat = targetAnchorBeat - drag.anchorStartBeat;
+      const deltaPitch = nextPitch - drag.anchorStartPitch;
+
+      for (const [noteId, initPos] of drag.initialPositions.entries()) {
+        project.updateMidiNote(activeClip.id, noteId, {
+          startBeat: Math.max(0, Number((initPos.startBeat + deltaBeat).toFixed(3))),
+          pitch: Math.max(0, Math.min(127, initPos.pitch + deltaPitch)),
+        });
+      }
+
+      const anchor = activeClip.notes.find((n) => n.id === drag!.anchorNoteId);
+      if (anchor) {
+        updateDragHud(
+          anchor,
+          drag.initialPositions.size > 1 ? ` (${drag.initialPositions.size} notes)` : '',
+        );
+      }
+
+      if (deltaPitch !== drag.lastDeltaPitch) {
+        drag.lastDeltaPitch = deltaPitch;
         void project.playLiveNoteOn(nextPitch, 0.75, activeClip.trackId);
-        window.setTimeout(() => project.playLiveNoteOff(nextPitch, activeClip.trackId), 110);
+        window.setTimeout(() => project.playLiveNoteOff(nextPitch, activeClip.trackId), 100);
       }
     } else if (drag.type === 'resizeRight' || drag.type === 'drawStretch') {
-      // Smooth free-length resizing by default; hold Shift to snap length to grid
       const targetEnd = e.shiftKey ? snapBeatNearest(beat, false) : beat;
       const startB = drag.type === 'resizeRight' ? drag.noteStartBeat : drag.startBeat;
       const dur = Math.max(0.06, Number((targetEnd - startB).toFixed(3)));
@@ -565,12 +863,78 @@
     if (drag && canvasEl) {
       drag = null;
       dragHud = null;
-      cursorStyle = drawMode ? 'crosshair' : 'default';
+      cursorStyle = project.pianoRollDrawMode ? 'crosshair' : 'default';
       try {
         canvasEl.releasePointerCapture(e.pointerId);
       } catch {
         // ignore
       }
+    }
+  }
+
+  // Velocity Lane pointer sculpting (controls individual notes' velocity!)
+  function applyVelocityAtPointer(e: PointerEvent) {
+    if (!velCanvasEl || !activeClip) return;
+    const rect = velCanvasEl.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    if (x < KEYS_W) return;
+
+    const vel = Math.max(0.06, Math.min(1, 1 - (y - 6) / (VEL_LANE_H - 12)));
+
+    // Find closest note stalk within 14px horizontally (prefer selected notes if any overlap)
+    let bestNote: MidiNote | null = null;
+    let bestDist = 14;
+    const selSet = new Set(project.selectedMidiNoteIds);
+
+    for (const n of activeClip.notes) {
+      const nx = KEYS_W + n.startBeat * pixelsPerBeat - scrollX + 4;
+      const dist = Math.abs(x - nx);
+      if (dist <= bestDist) {
+        if (!bestNote || dist < bestDist || (selSet.has(n.id) && !selSet.has(bestNote.id))) {
+          bestDist = dist;
+          bestNote = n;
+        }
+      }
+    }
+
+    if (bestNote) {
+      project.updateMidiNote(activeClip.id, bestNote.id, {
+        velocity: Number(vel.toFixed(3)),
+      });
+      if (!selSet.has(bestNote.id)) {
+        project.selectedMidiNoteIds = [bestNote.id];
+      }
+    }
+  }
+
+  function handleVelDown(e: PointerEvent) {
+    if (e.button !== 0 || !velCanvasEl) return;
+    project.pushHistory();
+    velDragging = true;
+    velCanvasEl.setPointerCapture(e.pointerId);
+    applyVelocityAtPointer(e);
+  }
+
+  function handleVelMove(e: PointerEvent) {
+    if (!velDragging) return;
+    applyVelocityAtPointer(e);
+  }
+
+  function handleVelUp(e: PointerEvent) {
+    if (!velDragging || !velCanvasEl) return;
+    velDragging = false;
+    try {
+      velCanvasEl.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  }
+
+  function setSelectedVelocity(vel: number) {
+    if (!activeClip) return;
+    for (const id of project.selectedMidiNoteIds) {
+      project.updateMidiNote(activeClip.id, id, { velocity: vel });
     }
   }
 
@@ -581,7 +945,7 @@
     } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       scrollX = Math.max(0, scrollX + (e.shiftKey ? e.deltaY : e.deltaX));
     } else {
-      const maxScrollY = Math.max(0, ROW_COUNT * ROW_H - (height - RULER_H));
+      const maxScrollY = Math.max(0, visiblePitches.length * ROW_H - (height - RULER_H));
       scrollY = Math.max(0, Math.min(maxScrollY, scrollY + e.deltaY));
     }
   }
@@ -598,56 +962,109 @@
   <div class="roll-shell">
     <div class="roll-toolbar">
       <span class="clip-label">{activeClip.name}</span>
-      <span class="note-count mono">{activeClip.notes.length} notes</span>
-      <span class="hint-text">Click+drag to draw · Drag edges for free length · Right-click or Del to remove</span>
+      <span class="note-count mono">
+        {selectedNotes.length > 0
+          ? `${selectedNotes.length}/${activeClip.notes.length} sel`
+          : `${activeClip.notes.length} notes`}
+      </span>
+
+      <div class="tb-group">
+        <button
+          class="tb-pill"
+          class:active={project.pianoRollDrawMode}
+          onclick={() => (project.pianoRollDrawMode = !project.pianoRollDrawMode)}
+          title="Draw Mode (B) — Hold Ctrl to box-select or multi-select"
+        >
+          Draw
+        </button>
+        <button
+          class="tb-pill"
+          class:active={foldEnabled}
+          onclick={() => {
+            foldEnabled = !foldEnabled;
+            scrollY = 0;
+          }}
+          title="Fold: show only rows that contain notes"
+        >
+          Fold
+        </button>
+        <button
+          class="tb-pill"
+          class:active={showVelocityLane}
+          onclick={() => (showVelocityLane = !showVelocityLane)}
+          title="Show/Hide Individual Note Velocity Lane"
+        >
+          Vel
+        </button>
+      </div>
+
+      <div class="tb-group">
+        <button
+          class="tb-pill"
+          onclick={() => project.quantizeMidiClip(activeClip.id)}
+          title="Quantize to Grid (Ctrl+U)"
+        >
+          Quantize
+        </button>
+        <button
+          class="tb-pill"
+          onclick={() => project.applyLegato(activeClip.id)}
+          title="Legato: stretch notes to meet next note"
+        >
+          Legato
+        </button>
+        <button
+          class="tb-pill mono"
+          onclick={() => project.scaleMidiNotesTime(0.5, activeClip.id)}
+          title="Half Time (:2)"
+        >
+          :2
+        </button>
+        <button
+          class="tb-pill mono"
+          onclick={() => project.scaleMidiNotesTime(2, activeClip.id)}
+          title="Double Time (*2)"
+        >
+          *2
+        </button>
+      </div>
 
       <div class="tb-spacer"></div>
 
-      <button
-        class="tb-pill"
-        class:active={drawMode}
-        onclick={() => (drawMode = !drawMode)}
-        title="Draw Mode: click empty grid to place & stretch notes"
-      >
-        Draw
-      </button>
-      <button
-        class="tb-pill"
-        class:active={project.snapEnabled}
-        onclick={() => (project.snapEnabled = !project.snapEnabled)}
-        title="Snap note start to grid (Alt bypasses)"
-      >
-        Snap: {project.snapEnabled ? project.gridLabel : 'Off'}
-      </button>
-      <button
-        class="tb-pill"
-        onclick={() => project.quantizeMidiClip(activeClip.id)}
-        title="Quantize all notes to grid (Ctrl+U)"
-      >
-        Quantize
-      </button>
+      <div class="snap-select-wrap">
+        <CustomSelect
+          value={project.snapEnabled ? String(project.snapDivision) : 'off'}
+          options={snapOptions}
+          compact
+          onchange={(v) => {
+            if (v === 'off') {
+              project.snapEnabled = false;
+            } else {
+              project.snapEnabled = true;
+              project.snapDivision = Number(v);
+            }
+          }}
+        />
+      </div>
 
-      {#if selectedNote}
+      {#if selectedNotes.length > 0}
         <div class="vel-control">
           <span class="vel-lbl">Vel</span>
           <input
             type="range"
-            min="0.1"
+            min="0.06"
             max="1"
             step="0.02"
-            value={selectedNote.velocity}
-            oninput={(e) =>
-              project.updateMidiNote(activeClip.id, selectedNote.id, {
-                velocity: Number((e.target as HTMLInputElement).value),
-              })}
+            value={avgSelectedVel}
+            oninput={(e) => setSelectedVelocity(Number((e.target as HTMLInputElement).value))}
           />
-          <span class="vel-val mono">{Math.round(selectedNote.velocity * 127)}</span>
+          <span class="vel-val mono">{Math.round(avgSelectedVel * 127)}</span>
           <button
             class="del-note-btn"
-            onclick={() => project.deleteMidiNote(activeClip.id, selectedNote.id)}
-            title="Delete Selected Note (Del)"
+            onclick={() => project.deleteSelectedMidiNotes()}
+            title="Delete Selected Notes (Del)"
           >
-            Delete
+            Del
           </button>
         </div>
       {/if}
@@ -682,6 +1099,18 @@
         </div>
       {/if}
     </div>
+
+    {#if showVelocityLane}
+      <div class="vel-lane-wrap">
+        <canvas
+          bind:this={velCanvasEl}
+          class="vel-canvas"
+          onpointerdown={handleVelDown}
+          onpointermove={handleVelMove}
+          onpointerup={handleVelUp}
+        ></canvas>
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -721,37 +1150,51 @@
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
+    flex-wrap: wrap;
+    overflow: visible;
+    position: relative;
+    z-index: 25;
   }
 
   .clip-label {
     font-size: 12px;
     font-weight: 600;
     color: var(--text-primary);
+    white-space: nowrap;
   }
 
   .note-count {
     font-size: 11px;
     color: var(--text-muted);
+    white-space: nowrap;
   }
 
-  .hint-text {
-    font-size: 11px;
-    color: var(--text-muted);
-    margin-left: 6px;
+  .tb-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding-left: 8px;
+    border-left: 1px solid var(--border-subtle);
   }
 
   .tb-spacer {
     flex: 1;
   }
 
+  .snap-select-wrap {
+    width: 92px;
+    flex-shrink: 0;
+  }
+
   .tb-pill {
     height: 24px;
-    padding: 0 9px;
+    padding: 0 8px;
     border-radius: var(--radius-xs);
     background: var(--bg-input);
     border: 1px solid var(--border-subtle);
     font-size: 11px;
     color: var(--text-secondary);
+    white-space: nowrap;
   }
 
   .tb-pill:hover {
@@ -761,7 +1204,7 @@
 
   .tb-pill.active {
     background: var(--accent-blue-soft);
-    border-color: rgba(122, 179, 255, 0.4);
+    border-color: rgba(165, 192, 255, 0.4);
     color: var(--accent-blue);
   }
 
@@ -780,7 +1223,7 @@
   }
 
   .vel-control input[type='range'] {
-    width: 68px;
+    width: 64px;
   }
 
   .del-note-btn {
@@ -813,10 +1256,25 @@
     height: 100%;
   }
 
+  .vel-lane-wrap {
+    height: 66px;
+    flex-shrink: 0;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+  }
+
+  .vel-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: ns-resize;
+  }
+
   .drag-hud {
     position: absolute;
-    background: #f4f4f6;
-    color: #111113;
+    background: #f6f1fb;
+    color: #1e1b26;
     font-size: 10px;
     font-weight: 600;
     padding: 3px 7px;

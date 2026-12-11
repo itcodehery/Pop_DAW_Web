@@ -18,14 +18,15 @@
   });
 
   function startResize(e: PointerEvent) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || project.bottomPanelFullscreen) return;
     resizing = true;
     const startY = e.clientY;
     const startH = dockHeight;
 
     const onMove = (ev: PointerEvent) => {
       const dy = startY - ev.clientY;
-      const maxH = Math.floor(window.innerHeight * 0.76);
+      // Always leave room for ~3 track lanes in the arrangement above
+      const maxH = Math.max(220, window.innerHeight - 52 - 30 - 84 * 3 - 20);
       dockHeight = Math.max(180, Math.min(maxH, startH + dy));
     };
 
@@ -41,18 +42,28 @@
 </script>
 
 {#if project.bottomPanelOpen}
-  <section class="bottom-dock" style:height={`${dockHeight}px`}>
+  <section
+    class="bottom-dock"
+    class:fullscreen={project.bottomPanelFullscreen}
+    style:height={project.bottomPanelFullscreen ? undefined : `${dockHeight}px`}
+  >
+    {#if !project.bottomPanelFullscreen}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="resize-handle"
+        class:active={resizing}
+        onpointerdown={startResize}
+        title="Drag to resize panel"
+      >
+        <div class="resize-pill"></div>
+      </div>
+    {/if}
+
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      class="resize-handle"
-      class:active={resizing}
-      onpointerdown={startResize}
-      title="Drag to resize panel"
+      class="dock-header"
+      ondblclick={() => (project.bottomPanelFullscreen = !project.bottomPanelFullscreen)}
     >
-      <div class="resize-pill"></div>
-    </div>
-
-    <div class="dock-header">
       <div class="tabs">
         <button
           class="tab"
@@ -91,13 +102,35 @@
         {/if}
       </div>
 
-      <button
-        class="close-btn"
-        onclick={() => (project.bottomPanelOpen = false)}
-        title="Close Bottom Panel (Shift+Tab)"
-      >
-        <Icons name="close" size={14} />
-      </button>
+      <div class="header-right">
+        <button
+          class="hdr-btn"
+          class:active={project.bottomPanelFullscreen}
+          onclick={() => (project.bottomPanelFullscreen = !project.bottomPanelFullscreen)}
+          title={project.bottomPanelFullscreen ? 'Exit Full Screen (Alt+E)' : 'Full Screen Editor (Alt+E)'}
+          aria-label="Toggle Full Screen"
+        >
+          {#if project.bottomPanelFullscreen}
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 2v4H2M10 14v-4h4M14 6h-4V2M2 10h4v4" />
+            </svg>
+          {:else}
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 6V2h4M14 10v4h-4M10 2h4v4M6 14H2v-4" />
+            </svg>
+          {/if}
+        </button>
+        <button
+          class="hdr-btn"
+          onclick={() => {
+            project.bottomPanelFullscreen = false;
+            project.bottomPanelOpen = false;
+          }}
+          title="Close Bottom Panel (Shift+Tab)"
+        >
+          <Icons name="close" size={14} />
+        </button>
+      </div>
     </div>
 
     <div class="dock-body">
@@ -120,6 +153,16 @@
     flex-direction: column;
     flex-shrink: 0;
     position: relative;
+  }
+
+  .bottom-dock.fullscreen {
+    position: fixed;
+    top: var(--topbar-height);
+    left: var(--rail-width);
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    border-top: none;
   }
 
   .resize-handle {
@@ -209,9 +252,15 @@
     font-weight: 600;
   }
 
-  .close-btn {
-    width: 24px;
-    height: 24px;
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .hdr-btn {
+    width: 26px;
+    height: 26px;
     border-radius: var(--radius-xs);
     display: inline-flex;
     align-items: center;
@@ -219,9 +268,14 @@
     color: var(--text-muted);
   }
 
-  .close-btn:hover {
+  .hdr-btn:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
+  }
+
+  .hdr-btn.active {
+    background: var(--accent-blue-soft);
+    color: var(--accent-blue);
   }
 
   .dock-body {

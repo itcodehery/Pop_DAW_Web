@@ -12,7 +12,7 @@ interface EffectUnit {
 const impulseCache = new Map<string, AudioBuffer>();
 
 function getOrCreateImpulse(
-  ctx: AudioContext,
+  ctx: BaseAudioContext,
   preset: string,
   decaySec: number,
 ): AudioBuffer {
@@ -71,7 +71,7 @@ function divisionToSeconds(division: string, bpm: number): number {
   }
 }
 
-function createEffectUnit(ctx: AudioContext, fx: TrackEffect): EffectUnit {
+function createEffectUnit(ctx: BaseAudioContext, fx: TrackEffect): EffectUnit {
   const input = ctx.createGain();
   const output = ctx.createGain();
   const nodes: AudioNode[] = [input, output];
@@ -326,13 +326,13 @@ function createEffectUnit(ctx: AudioContext, fx: TrackEffect): EffectUnit {
  * Manages a track's serial insert FX chain with glitch-free live parameter updates.
  */
 export class EffectRack {
-  private ctx: AudioContext;
+  private ctx: BaseAudioContext;
   readonly input: GainNode;
   readonly output: GainNode;
   private units = new Map<string, EffectUnit>();
   private lastTopologyKey = '';
 
-  constructor(ctx: AudioContext) {
+  constructor(ctx: BaseAudioContext) {
     this.ctx = ctx;
     this.input = ctx.createGain();
     this.output = ctx.createGain();

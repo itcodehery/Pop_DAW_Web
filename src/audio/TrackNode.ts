@@ -3,7 +3,7 @@ import { dbToGain, type TrackEffect } from './types';
 
 export class TrackNode {
   readonly id: string;
-  private ctx: AudioContext;
+  private ctx: BaseAudioContext;
   readonly input: GainNode;
   private effectRack: EffectRack;
   private volumeGain: GainNode;
@@ -13,7 +13,7 @@ export class TrackNode {
   private meterData: Float32Array<ArrayBuffer>;
   private smoothedLevel = 0;
 
-  constructor(id: string, ctx: AudioContext, destination: AudioNode) {
+  constructor(id: string, ctx: BaseAudioContext, destination: AudioNode) {
     this.id = id;
     this.ctx = ctx;
 

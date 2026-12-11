@@ -16,11 +16,36 @@ export type InstrumentType =
   | 'polySynth'
   | 'electricKeys'
   | 'drumMachine'
-  | 'pluckBass';
+  | 'pluckBass'
+  | 'sampledPack';
+
+export interface OnlineInstrumentPack {
+  id: string;
+  soundfontName: string;
+  label: string;
+  category: 'Keys' | 'Guitar & Bass' | 'Orchestral' | 'Winds & Brass' | 'Mallet & Pad';
+}
+
+export const ONLINE_INSTRUMENT_PACKS: OnlineInstrumentPack[] = [
+  { id: 'grand_piano', soundfontName: 'acoustic_grand_piano', label: 'Acoustic Grand Piano', category: 'Keys' },
+  { id: 'rhodes_ep', soundfontName: 'electric_piano_1', label: 'Electric Piano (Rhodes)', category: 'Keys' },
+  { id: 'nylon_guitar', soundfontName: 'acoustic_guitar_nylon', label: 'Acoustic Nylon Guitar', category: 'Guitar & Bass' },
+  { id: 'clean_guitar', soundfontName: 'electric_guitar_clean', label: 'Clean Electric Guitar', category: 'Guitar & Bass' },
+  { id: 'finger_bass', soundfontName: 'electric_bass_finger', label: 'Fingered Electric Bass', category: 'Guitar & Bass' },
+  { id: 'strings', soundfontName: 'string_ensemble_1', label: 'Orchestral Strings', category: 'Orchestral' },
+  { id: 'violin', soundfontName: 'violin', label: 'Solo Violin', category: 'Orchestral' },
+  { id: 'tenor_sax', soundfontName: 'tenor_sax', label: 'Tenor Saxophone', category: 'Winds & Brass' },
+  { id: 'trumpet', soundfontName: 'trumpet', label: 'Studio Trumpet', category: 'Winds & Brass' },
+  { id: 'flute', soundfontName: 'flute', label: 'Concert Flute', category: 'Winds & Brass' },
+  { id: 'marimba', soundfontName: 'marimba', label: 'Warm Marimba', category: 'Mallet & Pad' },
+  { id: 'warm_pad', soundfontName: 'pad_2_warm', label: 'Analog Warm Pad', category: 'Mallet & Pad' },
+];
 
 export interface InstrumentConfig {
   type: InstrumentType;
   preset: string;
+  /** Online Soundfont instrument ID when type === 'sampledPack' */
+  onlinePackId?: string;
   waveform: OscillatorType;
   cutoffHz: number;
   resonance: number;
@@ -41,6 +66,8 @@ export interface MidiNote {
   durationBeats: number;
   /** Velocity 0..1 */
   velocity: number;
+  /** Muted/deactivated note (Ableton '0' key) */
+  muted?: boolean;
 }
 
 export interface MidiClip {
@@ -49,8 +76,10 @@ export interface MidiClip {
   name: string;
   /** Position on the timeline in seconds */
   startTime: number;
-  /** Visible/audible clip duration in seconds */
+  /** Visible/audible clip duration on the timeline in seconds */
   duration: number;
+  /** Single loop cycle length in beats (Ableton clip loop length) */
+  loopLengthBeats?: number;
   /** Deactivated/muted (Ableton '0' key) */
   disabled: boolean;
   notes: MidiNote[];
@@ -91,6 +120,20 @@ export const INSTRUMENT_PRESETS: Record<InstrumentType, Record<string, Partial<I
     'Analog Acid': { waveform: 'sawtooth', cutoffHz: 950, resonance: 6.5, attack: 0.006, decay: 0.22, sustain: 0.35, release: 0.14, detune: 4 },
     'Funk Pluck': { waveform: 'square', cutoffHz: 1400, resonance: 2.5, attack: 0.004, decay: 0.18, sustain: 0.18, release: 0.12, detune: 3 },
   },
+  sampledPack: {
+    'Acoustic Grand Piano': { onlinePackId: 'grand_piano', cutoffHz: 14000, resonance: 0.7, attack: 0.005, decay: 0.3, sustain: 0.85, release: 0.35, detune: 0 },
+    'Electric Piano (Rhodes)': { onlinePackId: 'rhodes_ep', cutoffHz: 12000, resonance: 0.7, attack: 0.005, decay: 0.3, sustain: 0.85, release: 0.4, detune: 0 },
+    'Acoustic Nylon Guitar': { onlinePackId: 'nylon_guitar', cutoffHz: 12000, resonance: 0.7, attack: 0.005, decay: 0.3, sustain: 0.8, release: 0.3, detune: 0 },
+    'Clean Electric Guitar': { onlinePackId: 'clean_guitar', cutoffHz: 12000, resonance: 0.7, attack: 0.005, decay: 0.3, sustain: 0.8, release: 0.3, detune: 0 },
+    'Fingered Electric Bass': { onlinePackId: 'finger_bass', cutoffHz: 8000, resonance: 0.7, attack: 0.005, decay: 0.3, sustain: 0.8, release: 0.2, detune: 0 },
+    'Orchestral Strings': { onlinePackId: 'strings', cutoffHz: 12000, resonance: 0.7, attack: 0.08, decay: 0.3, sustain: 0.9, release: 0.55, detune: 0 },
+    'Solo Violin': { onlinePackId: 'violin', cutoffHz: 12000, resonance: 0.7, attack: 0.06, decay: 0.3, sustain: 0.9, release: 0.4, detune: 0 },
+    'Tenor Saxophone': { onlinePackId: 'tenor_sax', cutoffHz: 12000, resonance: 0.7, attack: 0.02, decay: 0.3, sustain: 0.85, release: 0.25, detune: 0 },
+    'Studio Trumpet': { onlinePackId: 'trumpet', cutoffHz: 12000, resonance: 0.7, attack: 0.02, decay: 0.3, sustain: 0.85, release: 0.22, detune: 0 },
+    'Concert Flute': { onlinePackId: 'flute', cutoffHz: 12000, resonance: 0.7, attack: 0.03, decay: 0.3, sustain: 0.85, release: 0.25, detune: 0 },
+    'Warm Marimba': { onlinePackId: 'marimba', cutoffHz: 12000, resonance: 0.7, attack: 0.004, decay: 0.3, sustain: 0.75, release: 0.3, detune: 0 },
+    'Analog Warm Pad': { onlinePackId: 'warm_pad', cutoffHz: 10000, resonance: 0.7, attack: 0.12, decay: 0.3, sustain: 0.9, release: 0.65, detune: 0 },
+  },
 };
 
 export function createDefaultInstrument(type: InstrumentType): InstrumentConfig {
@@ -100,6 +143,7 @@ export function createDefaultInstrument(type: InstrumentType): InstrumentConfig 
   return {
     type,
     preset,
+    onlinePackId: base.onlinePackId,
     waveform: base.waveform ?? 'sawtooth',
     cutoffHz: base.cutoffHz ?? 2400,
     resonance: base.resonance ?? 1.5,
@@ -228,6 +272,8 @@ export interface AudioClip {
   reversed: boolean;
   /** Whether clip is deactivated/muted (Ableton '0' key) */
   disabled: boolean;
+  /** Whether clip stretches & locks to project BPM changes (Ableton Warp) */
+  warpEnabled: boolean;
   /** Precomputed normalized waveform peaks (0..1) */
   peaks: number[];
   color?: string;

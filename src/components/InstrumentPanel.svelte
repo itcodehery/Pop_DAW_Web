@@ -1,5 +1,11 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { project } from '../state/project.svelte';
+  import { audioEngine } from '../audio/AudioEngine';
+  import {
+    sampledInstrumentLoader,
+    type PackLoadStatus,
+  } from '../audio/instruments/SampledInstrumentLoader';
   import {
     createDefaultInstrument,
     DRUM_PADS,
@@ -10,11 +16,19 @@
   import RotaryKnob from './ui/RotaryKnob.svelte';
 
   const instrumentOptions = [
+    { value: 'sampledPack', label: 'Online Sound Pack (Real)' },
     { value: 'polySynth', label: 'Pop Poly Synth' },
     { value: 'electricKeys', label: 'Electric Keys' },
     { value: 'drumMachine', label: '808 / 909 Drums' },
     { value: 'pluckBass', label: 'Pluck / Analog Bass' },
   ];
+
+  let packVersion = $state(0);
+  onMount(() => {
+    return sampledInstrumentLoader.onChange(() => {
+      packVersion++;
+    });
+  });
 
   const waveOptions = [
     { value: 'sawtooth', label: 'Sawtooth' },
@@ -40,8 +54,9 @@
   ];
 
   let activeTrack = $derived(project.selectedTrack);
+  let isAudioTrack = $derived(activeTrack?.type === 'audio');
   let inst = $derived(
-    activeTrack
+    activeTrack && activeTrack.type !== 'audio'
       ? (activeTrack.instrument ??
           createDefaultInstrument(
             activeTrack.type === 'drums' ? 'drumMachine' : 'polySynth',
@@ -56,9 +71,64 @@
         }))
       : [],
   );
+  let onlinePackStatus = $derived.by<PackLoadStatus>(() => {
+    void packVersion;
+    if (inst?.type === 'sampledPack' && inst.onlinePackId) {
+      return sampledInstrumentLoader.getStatus(inst.onlinePackId);
+    }
+    return 'idle';
+  });
+
+  function handleInstrumentTypeChange(trackId: string, nextType: InstrumentType) {
+    project.setTrackInstrumentType(trackId, nextType);
+    if (nextType === 'sampledPack') {
+      const t = project.tracks.find((tr) => tr.id === trackId);
+      const packId = t?.instrument?.onlinePackId;
+      if (packId) {
+        void audioEngine.ensureContext().then((ctx) => {
+          void sampledInstrumentLoader.loadPack(ctx, packId);
+        });
+      }
+    }
+  }
 </script>
 
-{#if activeTrack && inst}
+{#if activeTrack && isAudioTrack}
+  <div class="audio-guard">
+    <div class="guard-badge mono">AUDIO TRACK</div>
+    <h3>{activeTrack.name}</h3>
+    <p>
+      Built-in instruments only attach to <strong>MIDI</strong> or <strong>Drum</strong> tracks. Audio tracks play recorded or imported waveforms.
+    </p>
+
+    {#if project.tracks.some((t) => t.type !== 'audio')}
+      {@const firstMidi = project.tracks.find((t) => t.type !== 'audio')}
+      {#if firstMidi}
+        <button
+          class="guard-btn primary"
+          onclick={() => project.selectTrack(firstMidi.id)}
+        >
+          Switch to {firstMidi.name}
+        </button>
+      {/if}
+    {/if}
+
+    <div class="guard-row">
+      <button
+        class="guard-btn"
+        onclick={() => project.addTrack('instrument', 'Grand Piano', 'sampledPack')}
+      >
+        + Online Piano
+      </button>
+      <button
+        class="guard-btn"
+        onclick={() => project.addTrack('drums', 'Drum Machine', 'drumMachine')}
+      >
+        + Drum Kit
+      </button>
+    </div>
+  </div>
+{:else if activeTrack && inst}
   <div class="inst-panel">
     <div class="track-pill">
       <span class="swatch" style:background={activeTrack.color}></span>
@@ -78,13 +148,25 @@
         value={inst.type}
         options={instrumentOptions}
         compact
-        onchange={(v) =>
-          project.setTrackInstrumentType(activeTrack.id, v as InstrumentType)}
+        onchange={(v) => handleInstrumentTypeChange(activeTrack.id, v as InstrumentType)}
       />
     </div>
 
     <div class="field-group">
-      <span class="label">Preset</span>
+      <div class="label-row">
+        <span class="label">{inst.type === 'sampledPack' ? 'Online Pack' : 'Preset'}</span>
+        {#if inst.type === 'sampledPack'}
+          <span class="pack-status mono" class:ready={onlinePackStatus === 'ready'}>
+            {onlinePackStatus === 'loading'
+              ? 'Streaming…'
+              : onlinePackStatus === 'ready'
+                ? 'Ready'
+                : onlinePackStatus === 'error'
+                  ? 'Offline Fallback'
+                  : 'Click note to load'}
+          </span>
+        {/if}
+      </div>
       <CustomSelect
         value={inst.preset}
         options={presetOptions}
@@ -297,6 +379,80 @@
     gap: 5px;
   }
 
+  .label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .pack-status {
+    font-size: 9.5px;
+    color: var(--accent-amber);
+  }
+
+  .pack-status.ready {
+    color: var(--accent-green);
+  }
+
+  .audio-guard {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .guard-badge {
+    align-self: flex-start;
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-secondary);
+  }
+
+  .audio-guard h3 {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .audio-guard p {
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  .guard-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .guard-btn {
+    height: 32px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--border-default);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .guard-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+  }
+
+  .guard-btn.primary {
+    background: var(--accent-blue);
+    color: var(--text-inverse);
+    border-color: transparent;
+    font-weight: 600;
+  }
+
   .label {
     font-size: 11px;
     color: var(--text-secondary);
@@ -388,8 +544,8 @@
   .m-key {
     flex: 1;
     border-radius: 0 0 5px 5px;
-    background: #e8e8ee;
-    color: #27272d;
+    background: #efe9f6;
+    color: #302b3d;
     display: flex;
     align-items: flex-end;
     justify-content: center;
@@ -400,7 +556,7 @@
   }
 
   .m-key.black {
-    background: #17171b;
+    background: #1f1c28;
     color: #fff;
     height: 62%;
     flex: 0.72;

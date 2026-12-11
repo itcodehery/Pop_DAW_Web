@@ -268,7 +268,7 @@
 
   .master-strip {
     width: 104px;
-    background: #1e1e24;
+    background: #2b2637;
     border-color: var(--border-default);
     cursor: default;
   }
@@ -319,7 +319,7 @@
   .fx-badge.has-fx {
     background: var(--accent-blue-soft);
     color: var(--accent-blue);
-    border-color: rgba(122, 179, 255, 0.3);
+    border-color: rgba(165, 192, 255, 0.3);
   }
 
   .limiter-badge {
@@ -393,7 +393,7 @@
     right: -3px;
     height: 10px;
     border-radius: 4px;
-    background: #f4f4f6;
+    background: #f6f1fb;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
     pointer-events: none;
   }
@@ -414,7 +414,7 @@
 
   .meter-fill {
     width: 100%;
-    background: linear-gradient(to top, #5cd87b 0%, #7ce68f 72%, #f4c45d 90%, #f25f5c 100%);
+    background: linear-gradient(to top, #8fdcae 0%, #a8e6c1 72%, #ffd98e 90%, #ff8fa6 100%);
     transition: height 0.04s linear;
   }
 

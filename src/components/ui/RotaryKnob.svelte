@@ -124,7 +124,7 @@
         y1="20"
         x2={pointerPos.x}
         y2={pointerPos.y}
-        stroke="#f4f4f6"
+        stroke="#f6f1fb"
         stroke-width="1.8"
         stroke-linecap="round"
       />
@@ -164,8 +164,8 @@
     bottom: calc(100% + 5px);
     left: 50%;
     transform: translateX(-50%);
-    background: #f4f4f6;
-    color: #111113;
+    background: #f6f1fb;
+    color: #1e1b26;
     font-size: 10px;
     font-weight: 600;
     padding: 3px 7px;

@@ -394,32 +394,49 @@ export class AudioEngine {
           const clipEnd = mClip.startTime + mClip.duration;
           if (clipEnd < this.lastScheduledUntil || mClip.startTime > effectiveEnd) continue;
 
-          for (const note of mClip.notes) {
-            const noteStartSec = mClip.startTime + note.startBeat * beatDur;
-            if (noteStartSec >= clipEnd - 0.001) continue;
-            if (
-              noteStartSec >= this.lastScheduledUntil - 0.005 &&
-              noteStartSec < effectiveEnd
-            ) {
-              const key = `${mClip.id}:${note.id}`;
-              if (this.scheduledMidiNoteKeys.has(key)) continue;
-              this.scheduledMidiNoteKeys.add(key);
+          const clipTotalBeats = mClip.duration / beatDur;
+          const cycleBeats = Math.max(
+            0.5,
+            mClip.loopLengthBeats ?? clipTotalBeats,
+          );
+          const cycleSec = cycleBeats * beatDur;
+          const numCycles = Math.max(1, Math.ceil(mClip.duration / cycleSec));
 
-              const noteDurSec = Math.min(
-                note.durationBeats * beatDur,
-                clipEnd - noteStartSec,
-              );
-              const ctxStartTime =
-                this.playStartContextTime + (noteStartSec - this.playStartOffsetSeconds);
-              instrumentEngine.scheduleNote(
-                this.ctx,
-                trackNode.input,
-                instConfig,
-                note.pitch,
-                note.velocity,
-                Math.max(now, ctxStartTime),
-                Math.max(0.04, noteDurSec),
-              );
+          for (let cyc = 0; cyc < numCycles; cyc++) {
+            const cycleStartSec = mClip.startTime + cyc * cycleSec;
+            if (cycleStartSec >= clipEnd - 0.001) break;
+            if (cycleStartSec + cycleSec < this.lastScheduledUntil - 0.01) continue;
+            if (cycleStartSec > effectiveEnd) break;
+
+            for (const note of mClip.notes) {
+              if (note.muted) continue;
+              if (note.startBeat >= cycleBeats - 0.001) continue;
+              const noteStartSec = cycleStartSec + note.startBeat * beatDur;
+              if (noteStartSec >= clipEnd - 0.001) continue;
+              if (
+                noteStartSec >= this.lastScheduledUntil - 0.005 &&
+                noteStartSec < effectiveEnd
+              ) {
+                const key = `${mClip.id}:${cyc}:${note.id}`;
+                if (this.scheduledMidiNoteKeys.has(key)) continue;
+                this.scheduledMidiNoteKeys.add(key);
+
+                const noteDurSec = Math.min(
+                  note.durationBeats * beatDur,
+                  clipEnd - noteStartSec,
+                );
+                const ctxStartTime =
+                  this.playStartContextTime + (noteStartSec - this.playStartOffsetSeconds);
+                instrumentEngine.scheduleNote(
+                  this.ctx,
+                  trackNode.input,
+                  instConfig,
+                  note.pitch,
+                  note.velocity,
+                  Math.max(now, ctxStartTime),
+                  Math.max(0.04, noteDurSec),
+                );
+              }
             }
           }
         }
@@ -509,10 +526,22 @@ export class AudioEngine {
     source.connect(clipGain);
     clipGain.connect(trackNode.input);
 
-    const bufferOffset = clip.offset + skipIntoClipSec * (clip.speed || 1);
-    const sourcePlayDuration = playDuration * (clip.speed || 1);
+    const singleCycleSrcDur = Math.max(0.05, buffer.duration - clip.offset);
+    const totalSrcNeeded = playDuration * speed;
+    const isLooped =
+      clip.duration * speed > singleCycleSrcDur + 0.01 ||
+      skipIntoClipSec * speed >= singleCycleSrcDur;
 
-    if (bufferOffset >= buffer.duration) return;
+    let bufferOffset: number;
+    if (isLooped) {
+      source.loop = true;
+      source.loopStart = clip.offset;
+      source.loopEnd = buffer.duration;
+      bufferOffset = clip.offset + ((skipIntoClipSec * speed) % singleCycleSrcDur);
+    } else {
+      bufferOffset = clip.offset + skipIntoClipSec * speed;
+      if (bufferOffset >= buffer.duration) return;
+    }
 
     const entry: ScheduledSource = { source, gain: clipGain, clipId: clip.id };
     this.activeSources.add(entry);
@@ -526,7 +555,12 @@ export class AudioEngine {
       }
     };
 
-    source.start(whenCtxTime, bufferOffset, sourcePlayDuration);
+    if (isLooped) {
+      source.start(whenCtxTime, bufferOffset);
+      source.stop(whenCtxTime + playDuration + 0.005);
+    } else {
+      source.start(whenCtxTime, bufferOffset, Math.min(totalSrcNeeded, buffer.duration - bufferOffset));
+    }
   }
 
   private stopActiveSourcesOnly(): void {

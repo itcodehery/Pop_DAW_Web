@@ -4,6 +4,7 @@
   import NumberField from './ui/NumberField.svelte';
   import FxRack from './FxRack.svelte';
   import InstrumentPanel from './InstrumentPanel.svelte';
+  import SoundsPanel from './SoundsPanel.svelte';
 
   let fileInputEl = $state<HTMLInputElement | null>(null);
 
@@ -299,6 +300,20 @@
 
             <div class="toggle-card">
               <div class="toggle-left">
+                <span>Warp (Tempo Sync)</span>
+              </div>
+              <button
+                class="switch"
+                class:on={clip.warpEnabled}
+                onclick={() => project.updateSelectedClip({ warpEnabled: !clip.warpEnabled })}
+                aria-label="Toggle Tempo Warp"
+              >
+                <span class="knob"></span>
+              </button>
+            </div>
+
+            <div class="toggle-card">
+              <div class="toggle-left">
                 <span>Active <span class="hint-key">0</span></span>
               </div>
               <button
@@ -413,19 +428,9 @@
           </button>
         </section>
 
-      <!-- 3. SOUNDS & SAMPLE PACKS (Phase 5 Preview) -->
+      <!-- 3. SOUNDS & SAMPLE PACKS (Phase 5) -->
       {:else if project.sidebarTab === 'sounds'}
-        <div class="phase-card">
-          <div class="phase-tag">Phase 5</div>
-          <h3>BandLab-Style Sample Packs</h3>
-          <p>
-            Curated Lo-Fi, Trap 808, House, and Indie Pop loops with instant audition and auto-BPM sync will live here.
-          </p>
-          <button class="secondary-btn" onclick={() => fileInputEl?.click()}>
-            <Icons name="upload" size={14} />
-            <span>Import Local Audio Now</span>
-          </button>
-        </div>
+        <SoundsPanel onImportLocal={() => fileInputEl?.click()} />
 
       <!-- 4. BUILT-IN INSTRUMENTS (Phase 4) -->
       {:else if project.sidebarTab === 'instruments'}
@@ -825,27 +830,27 @@
   }
 
   .launch-pill.blue {
-    background: rgba(122, 179, 255, 0.16);
+    background: rgba(165, 192, 255, 0.16);
     color: var(--accent-blue);
-    border-color: rgba(122, 179, 255, 0.28);
+    border-color: rgba(165, 192, 255, 0.28);
   }
 
   .launch-pill.red {
-    background: rgba(242, 95, 92, 0.16);
-    color: #ff8582;
-    border-color: rgba(242, 95, 92, 0.28);
+    background: rgba(255, 143, 166, 0.16);
+    color: #ff9fb2;
+    border-color: rgba(255, 143, 166, 0.28);
   }
 
   .launch-pill.amber {
-    background: rgba(244, 196, 93, 0.15);
+    background: rgba(255, 217, 142, 0.15);
     color: var(--accent-amber);
-    border-color: rgba(244, 196, 93, 0.26);
+    border-color: rgba(255, 217, 142, 0.26);
   }
 
   .launch-pill.green {
-    background: rgba(124, 230, 143, 0.14);
+    background: rgba(168, 230, 193, 0.14);
     color: var(--accent-green);
-    border-color: rgba(124, 230, 143, 0.26);
+    border-color: rgba(168, 230, 193, 0.26);
   }
 
   .action-card {

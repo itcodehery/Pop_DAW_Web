@@ -7,8 +7,12 @@
   import TrackHeaders from './components/TrackHeaders.svelte';
   import TimelineCanvas from './components/TimelineCanvas.svelte';
   import BottomDock from './components/BottomDock.svelte';
+  import WelcomeScreen from './components/WelcomeScreen.svelte';
+  import ExportDialog from './components/ExportDialog.svelte';
+  import { saveCurrentProject, startAutosave } from './state/projectIO';
 
   onMount(() => {
+    startAutosave();
     // Ableton Computer MIDI Keyboard mapping (A-K = C..C octave)
     const QWERTY_NOTE_MAP: Record<string, number> = {
       a: 0,
@@ -36,9 +40,72 @@
           target.isContentEditable);
 
       if (isEditing) return;
+      if (project.view !== 'studio') return;
 
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+
+      // Project-level shortcuts
+      if (mod && key === 's') {
+        e.preventDefault();
+        void saveCurrentProject().then(() => project.showToast('Project saved'));
+        return;
+      }
+      if (mod && e.shiftKey && key === 'r') {
+        e.preventDefault();
+        project.exportDialogOpen = true;
+        return;
+      }
+      const inPianoRoll =
+        project.bottomPanelOpen &&
+        project.bottomPanelTab === 'pianoRoll' &&
+        Boolean(project.selectedMidiClipId);
+      const hasMidiNotesSel = inPianoRoll && project.selectedMidiNoteIds.length > 0;
+
+      // Full-screen editor toggle (Alt+E) & Escape exit
+      if (e.altKey && !mod && key === 'e' && project.bottomPanelOpen) {
+        e.preventDefault();
+        project.bottomPanelFullscreen = !project.bottomPanelFullscreen;
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (project.bottomPanelFullscreen) {
+          project.bottomPanelFullscreen = false;
+          return;
+        }
+        if (hasMidiNotesSel) {
+          project.selectedMidiNoteIds = [];
+          return;
+        }
+      }
+
+      // Ableton Arrow-key note transpose / nudge / resize in Piano Roll
+      if (hasMidiNotesSel) {
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          project.transposeSelectedMidiNotes(e.shiftKey ? 12 : 1);
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          project.transposeSelectedMidiNotes(e.shiftKey ? -12 : -1);
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          const step = Math.min(1, project.snapDivision);
+          if (e.shiftKey) project.resizeSelectedMidiNotes(step);
+          else project.nudgeSelectedMidiNotes(step);
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const step = Math.min(1, project.snapDivision);
+          if (e.shiftKey) project.resizeSelectedMidiNotes(-step);
+          else project.nudgeSelectedMidiNotes(-step);
+          return;
+        }
+      }
 
       // Computer MIDI Keyboard (QWERTY) when no Ctrl/Alt modifier
       if (!mod && !e.altKey && project.computerMidiEnabled) {
@@ -76,18 +143,32 @@
       } else if (mod && key === 'e') {
         e.preventDefault();
         project.splitSelectedClipAtPlayhead();
+      } else if (mod && key === 'a' && inPianoRoll) {
+        e.preventDefault();
+        project.selectAllMidiNotes();
       } else if (mod && key === 'd') {
         e.preventDefault();
-        project.duplicateSelectedClip();
+        if (hasMidiNotesSel) project.duplicateSelectedMidiNotes();
+        else project.duplicateSelectedClip();
       } else if (mod && key === 'c') {
         e.preventDefault();
-        project.copySelectedClip();
+        if (hasMidiNotesSel) project.copySelectedMidiNotes();
+        else project.copySelectedClip();
       } else if (mod && key === 'x') {
         e.preventDefault();
-        project.cutSelectedClip();
+        if (hasMidiNotesSel) {
+          project.copySelectedMidiNotes();
+          project.deleteSelectedMidiNotes();
+        } else {
+          project.cutSelectedClip();
+        }
       } else if (mod && key === 'v') {
         e.preventDefault();
-        project.pasteClipAtPlayhead();
+        if (inPianoRoll && project.pasteMidiNotes()) {
+          // pasted MIDI notes
+        } else {
+          project.pasteClipAtPlayhead();
+        }
       } else if (mod && key === 'l') {
         e.preventDefault();
         project.loopSelectedClip();
@@ -127,14 +208,22 @@
         project.toggleLoop();
       } else if (!mod && e.key === '0') {
         e.preventDefault();
-        project.toggleClipDisabled();
+        if (hasMidiNotesSel) project.toggleSelectedMidiNotesMuted();
+        else project.toggleClipDisabled();
       } else if (!mod && key === 'r') {
         e.preventDefault();
         project.toggleClipReverse();
       } else if (!mod && key === 'b') {
         e.preventDefault();
-        project.activeTool = project.activeTool === 'split' ? 'select' : 'split';
-        project.showToast(project.activeTool === 'split' ? 'Split Tool' : 'Select Tool');
+        if (inPianoRoll) {
+          project.pianoRollDrawMode = !project.pianoRollDrawMode;
+          project.showToast(
+            project.pianoRollDrawMode ? 'Piano Roll: Draw Mode' : 'Piano Roll: Select Mode',
+          );
+        } else {
+          project.activeTool = project.activeTool === 'split' ? 'select' : 'split';
+          project.showToast(project.activeTool === 'split' ? 'Split Tool' : 'Select Tool');
+        }
       } else if (!mod && (e.key === '+' || e.key === '=')) {
         e.preventDefault();
         project.zoomIn();
@@ -145,9 +234,9 @@
         e.preventDefault();
         project.toggleBottomPanel();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (project.bottomPanelOpen && project.bottomPanelTab === 'pianoRoll' && project.selectedMidiNoteId) {
+        if (hasMidiNotesSel) {
           e.preventDefault();
-          project.deleteSelectedMidiNote();
+          project.deleteSelectedMidiNotes();
         } else if (project.selectedClipId || project.selectedMidiClipId) {
           e.preventDefault();
           project.deleteSelectedClip();
@@ -173,6 +262,11 @@
   });
 </script>
 
+<ExportDialog />
+
+{#if project.view === 'welcome'}
+  <WelcomeScreen />
+{:else}
 <div class="studio-shell">
   <TopBar />
 
@@ -195,6 +289,7 @@
     </div>
   {/if}
 </div>
+{/if}
 
 <style>
   .studio-shell {
@@ -231,8 +326,8 @@
     right: 18px;
     padding: 8px 14px;
     border-radius: var(--radius-sm);
-    background: #f4f4f6;
-    color: #111113;
+    background: #f6f1fb;
+    color: #1e1b26;
     font-size: 12px;
     font-weight: 600;
     box-shadow: var(--shadow-popover);

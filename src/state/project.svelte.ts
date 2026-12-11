@@ -1,5 +1,7 @@
 import { audioEngine } from '../audio/AudioEngine';
 import { generateStarterDemo } from '../audio/DemoGenerator';
+import { micRecorder } from '../audio/MicRecorder';
+import { sampledInstrumentLoader } from '../audio/instruments/SampledInstrumentLoader';
 import { webMidiManager, type MidiDeviceInfo } from '../audio/WebMidiManager';
 import {
   computeNormalizeGainDb,
@@ -23,12 +25,12 @@ import {
 } from '../audio/types';
 
 const TRACK_COLORS = [
-  '#7ab3ff',
-  '#7ce68f',
-  '#f4c45d',
-  '#f28482',
-  '#b58cff',
-  '#63d2d6',
+  '#a5c0ff',
+  '#a8e6c1',
+  '#ffd98e',
+  '#ff9fb2',
+  '#c9a8ff',
+  '#8fe0e8',
 ];
 
 function uid(prefix: string): string {
@@ -111,7 +113,12 @@ class ProjectStore {
   selectedTrackId = $state<string | null>(null);
   selectedClipId = $state<string | null>(null);
   selectedMidiClipId = $state<string | null>(null);
-  selectedMidiNoteId = $state<string | null>(null);
+  selectedMidiNoteIds = $state<string[]>([]);
+
+  // Piano Roll UI state
+  pianoRollDrawMode = $state(true);
+  bottomPanelFullscreen = $state(false);
+  private clipboardMidiNotes = $state<MidiNote[]>([]);
 
   // Live MIDI & QWERTY Musical Typing
   computerMidiEnabled = $state(true);
@@ -145,7 +152,54 @@ class ProjectStore {
   // Clipboard for Copy/Cut/Paste
   private clipboardClip = $state<AudioClip | null>(null);
 
+  // Live Recording state
+  private recordTargetTrackId: string | null = null;
+  private recordStartSec = 0;
+  private recordMidiClipId: string | null = null;
+  private activeRecordedNotes = new Map<number, { noteId: string; startBeat: number }>();
+
   isLoadingDemo = $state(false);
+
+  // App-level state: welcome screen vs studio, persistence
+  view = $state<'welcome' | 'studio'>('welcome');
+  projectId = $state<string>(uid('proj'));
+  saveStatus = $state<'saved' | 'saving' | 'unsaved'>('saved');
+  exportDialogOpen = $state(false);
+
+  clearHistory(): void {
+    this.undoStack = [];
+    this.redoStack = [];
+  }
+
+  /** Reset everything to a fresh blank project (used by New Project / opening projects). */
+  resetProject(name = 'Untitled Song'): void {
+    if (this.isPlaying || this.isRecording) this.stop();
+    this.projectId = uid('proj');
+    this.name = name;
+    this.bpm = 120;
+    this.timeSigNumerator = 4;
+    this.timeSigDenominator = 4;
+    this.isLooping = true;
+    this.loopStart = 0;
+    this.loopEnd = 8;
+    this.masterVolumeDb = 0;
+    this.masterMute = false;
+    this.positionSeconds = 0;
+    this.tracks = createInitialTracks();
+    this.selectedTrackId = this.tracks[0]?.id ?? null;
+    this.selectedClipId = null;
+    this.selectedMidiClipId = null;
+    this.selectedMidiNoteIds = [];
+    this.scrollTop = 0;
+    this.clearHistory();
+    audioEngine.setBpm(this.bpm);
+    audioEngine.setTimeSignature(this.timeSigNumerator);
+    audioEngine.setLoop(this.isLooping, this.loopStart, this.loopEnd);
+    audioEngine.setMasterVolumeDb(0);
+    audioEngine.setMasterMute(false);
+    audioEngine.syncTracks(this.tracks);
+    audioEngine.seek(0);
+  }
 
   constructor() {
     this.selectedTrackId = this.tracks[0]?.id ?? null;
@@ -290,6 +344,9 @@ class ProjectStore {
   }
 
   stop(): void {
+    if (this.isRecording) {
+      void this.stopRecording();
+    }
     audioEngine.stop();
     this.isPlaying = false;
     this.isRecording = false;
@@ -328,17 +385,150 @@ class ProjectStore {
     this.showToast(this.metronomeEnabled ? 'Metronome On' : 'Metronome Off');
   }
 
-  toggleRecord(): void {
-    this.isRecording = !this.isRecording;
+  async toggleRecord(): Promise<void> {
     if (this.isRecording) {
-      this.showToast('Recording engine arrives in Phase 5 — track arming ready');
+      await this.stopRecording();
+      return;
+    }
+
+    const armedTrack =
+      this.tracks.find((t) => t.armed) ?? this.selectedTrack ?? this.tracks[0];
+    if (!armedTrack) return;
+
+    armedTrack.armed = true;
+    this.selectedTrackId = armedTrack.id;
+    this.recordTargetTrackId = armedTrack.id;
+    this.recordStartSec = this.positionSeconds;
+
+    if (armedTrack.type === 'audio') {
+      const ok = await micRecorder.start();
+      if (!ok) {
+        this.showToast('Microphone access denied or unavailable');
+        return;
+      }
+      this.isRecording = true;
+      await this.play();
+      this.showToast(`Recording Mic onto "${armedTrack.name}"…`);
+    } else {
+      // Live MIDI Recording
+      this.pushHistory();
+      const clip: MidiClip = {
+        id: uid('mclp'),
+        trackId: armedTrack.id,
+        name: `MIDI Rec ${armedTrack.midiClips.length + 1}`,
+        startTime: this.recordStartSec,
+        duration: this.barDurationSeconds * 2,
+        disabled: false,
+        notes: [],
+      };
+      armedTrack.midiClips = [...armedTrack.midiClips, clip];
+      this.recordMidiClipId = clip.id;
+      this.activeRecordedNotes.clear();
+      this.selectMidiClip(armedTrack.id, clip.id, true);
+      this.isRecording = true;
+      await this.play();
+      this.showToast(`Recording MIDI onto "${armedTrack.name}" — play keys!`);
+    }
+  }
+
+  private async stopRecording(): Promise<void> {
+    if (!this.isRecording) return;
+    this.isRecording = false;
+
+    const targetId = this.recordTargetTrackId;
+    const startSec = this.recordStartSec;
+    this.recordTargetTrackId = null;
+
+    if (micRecorder.isRecording) {
+      const ctx = await audioEngine.ensureContext();
+      const buffer = await micRecorder.stop(ctx);
+      if (buffer && targetId) {
+        const track = this.tracks.find((t) => t.id === targetId);
+        if (track && track.type === 'audio') {
+          this.pushHistory();
+          const bufferId = uid('rec');
+          audioEngine.registerBuffer(bufferId, buffer);
+          const clip: AudioClip = {
+            id: uid('clp'),
+            trackId: track.id,
+            name: `Mic Take ${track.clips.length + 1}`,
+            bufferId,
+            startTime: startSec,
+            offset: 0,
+            duration: buffer.duration,
+            sourceDuration: buffer.duration,
+            gainDb: 0,
+            pitchSemitones: 0,
+            detuneCents: 0,
+            speed: 1,
+            fadeIn: 0.01,
+            fadeOut: 0.01,
+            reversed: false,
+            disabled: false,
+            warpEnabled: false,
+            peaks: extractWaveformPeaks(buffer, 160),
+          };
+          track.clips = [...track.clips, clip];
+          this.selectClip(track.id, clip.id);
+          this.showToast(`Recorded "${clip.name}" (${buffer.duration.toFixed(1)}s)`);
+        }
+      }
+    }
+
+    if (this.recordMidiClipId) {
+      const found = this.findMidiClip(this.recordMidiClipId);
+      if (found) {
+        const elapsed = Math.max(
+          this.barDurationSeconds,
+          this.positionSeconds - found.clip.startTime,
+        );
+        found.clip.duration = elapsed;
+      }
+      this.activeRecordedNotes.clear();
+      this.recordMidiClipId = null;
+      this.showToast('MIDI recording finished');
     }
   }
 
   setBpm(newBpm: number): void {
     const clamped = Math.max(30, Math.min(300, Math.round(newBpm)));
+    if (clamped === this.bpm) return;
+
+    const oldBpm = this.bpm;
+    const timeScale = oldBpm / clamped; // >1 when slowing down, <1 when speeding up
+    const speedScale = clamped / oldBpm;
+
     this.bpm = clamped;
+
+    // Keep loop brace & playhead locked to their musical Bar.Beat positions
+    this.loopStart = Math.max(0, this.loopStart * timeScale);
+    this.loopEnd = Math.max(this.loopStart + 0.5, this.loopEnd * timeScale);
+    this.positionSeconds = Math.max(0, this.positionSeconds * timeScale);
+
+    // Resize & warp clips to stay locked to the musical grid (Ableton Warp behavior)
+    for (const track of this.tracks) {
+      for (const clip of track.clips) {
+        clip.startTime = Math.max(0, clip.startTime * timeScale);
+        if (clip.warpEnabled) {
+          const nextSpeed = Math.max(0.25, Math.min(4.0, (clip.speed || 1) * speedScale));
+          const actualTimeScale = (clip.speed || 1) / nextSpeed;
+          clip.speed = nextSpeed;
+          clip.duration = Math.max(0.08, clip.duration * actualTimeScale);
+          clip.fadeIn = Math.min(clip.duration * 0.5, clip.fadeIn * actualTimeScale);
+          clip.fadeOut = Math.min(clip.duration * 0.5, clip.fadeOut * actualTimeScale);
+        }
+      }
+      for (const mClip of track.midiClips) {
+        mClip.startTime = Math.max(0, mClip.startTime * timeScale);
+        mClip.duration = Math.max(0.1, mClip.duration * timeScale);
+      }
+    }
+
+    audioEngine.setLoop(this.isLooping, this.loopStart, this.loopEnd);
     audioEngine.setBpm(clamped);
+    if (!this.isPlaying) {
+      audioEngine.seek(this.positionSeconds);
+    }
   }
 
   setTimeSigNumerator(num: number): void {
@@ -419,6 +609,51 @@ class ProjectStore {
     track.name = name.trim();
   }
 
+  setTrackColor(trackId: string, color: string): void {
+    const track = this.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    this.pushHistory();
+    track.color = color;
+  }
+
+  duplicateTrack(trackId: string): void {
+    const idx = this.tracks.findIndex((t) => t.id === trackId);
+    if (idx === -1) return;
+    const src = this.tracks[idx];
+    this.pushHistory();
+    const newTrackId = uid('trk');
+    const copy: Track = {
+      ...src,
+      id: newTrackId,
+      name: `${src.name} (Copy)`,
+      level: 0,
+      clips: src.clips.map((c) => ({
+        ...c,
+        id: uid('clp'),
+        trackId: newTrackId,
+        peaks: [...c.peaks],
+      })),
+      midiClips: src.midiClips.map((mc) => ({
+        ...mc,
+        id: uid('mclp'),
+        trackId: newTrackId,
+        notes: mc.notes.map((n) => ({ ...n, id: uid('note') })),
+      })),
+      effects: src.effects.map((fx) => ({
+        ...fx,
+        id: uid('fx'),
+        params: { ...fx.params },
+      })),
+      instrument: src.instrument ? { ...src.instrument } : undefined,
+    };
+    const next = [...this.tracks];
+    next.splice(idx + 1, 0, copy);
+    this.tracks = next;
+    this.selectedTrackId = newTrackId;
+    audioEngine.syncTracks(this.tracks);
+    this.showToast(`Duplicated "${src.name}"`);
+  }
+
   toggleTrackMute(trackId: string): void {
     const track = this.tracks.find((t) => t.id === trackId);
     if (!track) return;
@@ -469,7 +704,7 @@ class ProjectStore {
   selectMidiClip(trackId: string, midiClipId: string | null, openEditor = false): void {
     this.selectedTrackId = trackId;
     this.selectedMidiClipId = midiClipId;
-    this.selectedMidiNoteId = null;
+    this.selectedMidiNoteIds = [];
     if (midiClipId) {
       this.selectedClipId = null;
       if (openEditor) {
@@ -506,6 +741,13 @@ class ProjectStore {
     const presetData = INSTRUMENT_PRESETS[inst.type]?.[presetName];
     if (!presetData) return;
     Object.assign(inst, { ...presetData, preset: presetName });
+    if (inst.type === 'sampledPack' && inst.onlinePackId) {
+      void audioEngine.ensureContext().then((ctx) => {
+        if (inst.onlinePackId) {
+          void sampledInstrumentLoader.loadPack(ctx, inst.onlinePackId);
+        }
+      });
+    }
     this.showToast(`Preset: ${presetName}`);
   }
 
@@ -519,22 +761,62 @@ class ProjectStore {
   async playLiveNoteOn(pitch: number, velocity = 0.85, trackId?: string): Promise<void> {
     const targetTrack =
       (trackId && this.tracks.find((t) => t.id === trackId)) ||
-      this.selectedTrack ||
+      (this.selectedTrack && this.selectedTrack.type !== 'audio' ? this.selectedTrack : null) ||
       this.tracks.find((t) => t.type !== 'audio');
     if (!targetTrack) return;
     const inst = this.ensureTrackInstrument(targetTrack);
     if (!this.activeLiveNotes.includes(pitch)) {
       this.activeLiveNotes = [...this.activeLiveNotes, pitch];
     }
+
+    // Capture live MIDI recording noteOn
+    if (this.isRecording && this.recordMidiClipId && targetTrack.id === this.recordTargetTrackId) {
+      const found = this.findMidiClip(this.recordMidiClipId);
+      if (found) {
+        const relSec = Math.max(0, this.positionSeconds - found.clip.startTime);
+        const startBeat = relSec / this.beatDurationSeconds;
+        if (relSec + 0.5 > found.clip.duration) {
+          found.clip.duration = Math.ceil((relSec + 1) / this.barDurationSeconds) * this.barDurationSeconds;
+        }
+        const note: MidiNote = {
+          id: uid('note'),
+          pitch,
+          startBeat,
+          durationBeats: 0.25,
+          velocity,
+        };
+        found.clip.notes = [...found.clip.notes, note];
+        this.activeRecordedNotes.set(pitch, { noteId: note.id, startBeat });
+      }
+    }
+
     await audioEngine.triggerLiveNoteOn(targetTrack.id, inst, pitch, velocity);
   }
 
   playLiveNoteOff(pitch: number, trackId?: string): void {
     const targetTrack =
       (trackId && this.tracks.find((t) => t.id === trackId)) ||
-      this.selectedTrack ||
+      (this.selectedTrack && this.selectedTrack.type !== 'audio' ? this.selectedTrack : null) ||
       this.tracks.find((t) => t.type !== 'audio');
     this.activeLiveNotes = this.activeLiveNotes.filter((p) => p !== pitch);
+
+    // Finalize live MIDI recording note duration
+    if (this.isRecording && this.recordMidiClipId) {
+      const rec = this.activeRecordedNotes.get(pitch);
+      if (rec) {
+        const found = this.findMidiClip(this.recordMidiClipId);
+        if (found) {
+          const endBeat = Math.max(
+            rec.startBeat + 0.125,
+            (this.positionSeconds - found.clip.startTime) / this.beatDurationSeconds,
+          );
+          const note = found.clip.notes.find((n) => n.id === rec.noteId);
+          if (note) note.durationBeats = Number((endBeat - rec.startBeat).toFixed(3));
+        }
+        this.activeRecordedNotes.delete(pitch);
+      }
+    }
+
     if (!targetTrack) return;
     audioEngine.triggerLiveNoteOff(targetTrack.id, pitch);
   }
@@ -592,6 +874,7 @@ class ProjectStore {
       name: `${track.name} Clip ${track.midiClips.length + 1}`,
       startTime: start,
       duration: bars * this.barDurationSeconds,
+      loopLengthBeats: bars * this.timeSigNumerator,
       disabled: false,
       notes: [],
     };
@@ -622,7 +905,12 @@ class ProjectStore {
   trimMidiClipRight(clipId: string, newDuration: number): void {
     const found = this.findMidiClip(clipId);
     if (!found) return;
-    found.clip.duration = Math.max(this.beatDurationSeconds * 0.25, newDuration);
+    const clip = found.clip;
+    // Lock the original length as the loop cycle the first time a clip is extended (Ableton loop)
+    if (clip.loopLengthBeats === undefined) {
+      clip.loopLengthBeats = Math.max(0.5, clip.duration / this.beatDurationSeconds);
+    }
+    clip.duration = Math.max(this.beatDurationSeconds * 0.25, newDuration);
   }
 
   duplicateMidiClip(
@@ -695,15 +983,200 @@ class ProjectStore {
     if (!found) return;
     this.pushHistory();
     found.clip.notes = found.clip.notes.filter((n) => n.id !== noteId);
-    if (this.selectedMidiNoteId === noteId) {
-      this.selectedMidiNoteId = null;
-    }
+    this.selectedMidiNoteIds = this.selectedMidiNoteIds.filter((id) => id !== noteId);
   }
 
-  deleteSelectedMidiNote(): boolean {
-    if (!this.selectedMidiClipId || !this.selectedMidiNoteId) return false;
-    this.deleteMidiNote(this.selectedMidiClipId, this.selectedMidiNoteId);
+  deleteSelectedMidiNotes(): boolean {
+    if (!this.selectedMidiClipId || this.selectedMidiNoteIds.length === 0) return false;
+    const found = this.findMidiClip(this.selectedMidiClipId);
+    if (!found) return false;
+    this.pushHistory();
+    const removeSet = new Set(this.selectedMidiNoteIds);
+    found.clip.notes = found.clip.notes.filter((n) => !removeSet.has(n.id));
+    this.selectedMidiNoteIds = [];
     return true;
+  }
+
+  selectAllMidiNotes(): void {
+    const clip = this.selectedMidiClip;
+    if (!clip) return;
+    this.selectedMidiNoteIds = clip.notes.map((n) => n.id);
+  }
+
+  /** Duplicate a set of notes in place (for Alt+Drag) or after their span (Ctrl+D). */
+  duplicateMidiNotes(
+    clipId: string,
+    noteIds: string[],
+    beatOffset = 0,
+  ): MidiNote[] {
+    const found = this.findMidiClip(clipId);
+    if (!found || noteIds.length === 0) return [];
+    const idSet = new Set(noteIds);
+    const originals = found.clip.notes.filter((n) => idSet.has(n.id));
+    if (originals.length === 0) return [];
+
+    this.pushHistory();
+    const copies: MidiNote[] = originals.map((n) => ({
+      ...n,
+      id: uid('note'),
+      startBeat: Math.max(0, n.startBeat + beatOffset),
+    }));
+    found.clip.notes = [...found.clip.notes, ...copies];
+    this.selectedMidiNoteIds = copies.map((c) => c.id);
+    return copies;
+  }
+
+  duplicateSelectedMidiNotes(): boolean {
+    const clip = this.selectedMidiClip;
+    if (!clip || this.selectedMidiNoteIds.length === 0) return false;
+    const idSet = new Set(this.selectedMidiNoteIds);
+    const sel = clip.notes.filter((n) => idSet.has(n.id));
+    if (sel.length === 0) return false;
+    const minStart = Math.min(...sel.map((n) => n.startBeat));
+    const maxEnd = Math.max(...sel.map((n) => n.startBeat + n.durationBeats));
+    const span = Math.max(0.25, maxEnd - minStart);
+    this.duplicateMidiNotes(clip.id, this.selectedMidiNoteIds, span);
+    this.showToast(`Duplicated ${sel.length} note${sel.length === 1 ? '' : 's'}`);
+    return true;
+  }
+
+  copySelectedMidiNotes(): boolean {
+    const clip = this.selectedMidiClip;
+    if (!clip || this.selectedMidiNoteIds.length === 0) return false;
+    const idSet = new Set(this.selectedMidiNoteIds);
+    const sel = clip.notes.filter((n) => idSet.has(n.id));
+    if (sel.length === 0) return false;
+    this.clipboardMidiNotes = sel.map((n) => ({ ...n }));
+    this.showToast(`Copied ${sel.length} MIDI note${sel.length === 1 ? '' : 's'}`);
+    return true;
+  }
+
+  pasteMidiNotes(): boolean {
+    const clip = this.selectedMidiClip;
+    if (!clip || this.clipboardMidiNotes.length === 0) return false;
+    this.pushHistory();
+    const minStart = Math.min(...this.clipboardMidiNotes.map((n) => n.startBeat));
+    const relPlayheadBeat = Math.max(
+      0,
+      (this.positionSeconds - clip.startTime) / this.beatDurationSeconds,
+    );
+    const targetStart = this.snapEnabled
+      ? Math.round(relPlayheadBeat / Math.min(1, this.snapDivision)) *
+        Math.min(1, this.snapDivision)
+      : relPlayheadBeat;
+    const offset = targetStart - minStart;
+
+    const pasted: MidiNote[] = this.clipboardMidiNotes.map((n) => ({
+      ...n,
+      id: uid('note'),
+      startBeat: Math.max(0, n.startBeat + offset),
+    }));
+    clip.notes = [...clip.notes, ...pasted];
+    this.selectedMidiNoteIds = pasted.map((n) => n.id);
+    this.showToast(`Pasted ${pasted.length} note${pasted.length === 1 ? '' : 's'}`);
+    return true;
+  }
+
+  /** Transpose selected notes by delta semitones (ArrowUp/Down, Shift+Arrow = octave). */
+  transposeSelectedMidiNotes(semitones: number): boolean {
+    const clip = this.selectedMidiClip;
+    if (!clip || this.selectedMidiNoteIds.length === 0) return false;
+    this.pushHistory();
+    const idSet = new Set(this.selectedMidiNoteIds);
+    let previewPitch: number | null = null;
+    for (const n of clip.notes) {
+      if (!idSet.has(n.id)) continue;
+      n.pitch = Math.max(0, Math.min(127, n.pitch + semitones));
+      if (previewPitch === null) previewPitch = n.pitch;
+    }
+    if (previewPitch !== null) {
+      void this.playLiveNoteOn(previewPitch, 0.75, clip.trackId);
+      window.setTimeout(() => this.playLiveNoteOff(previewPitch!, clip.trackId), 110);
+    }
+    return true;
+  }
+
+  /** Nudge selected notes horizontally by deltaBeats (ArrowLeft/Right). */
+  nudgeSelectedMidiNotes(deltaBeats: number): boolean {
+    const clip = this.selectedMidiClip;
+    if (!clip || this.selectedMidiNoteIds.length === 0) return false;
+    this.pushHistory();
+    const idSet = new Set(this.selectedMidiNoteIds);
+    for (const n of clip.notes) {
+      if (!idSet.has(n.id)) continue;
+      n.startBeat = Math.max(0, Number((n.startBeat + deltaBeats).toFixed(3)));
+    }
+    return true;
+  }
+
+  /** Adjust duration of selected notes (Shift+ArrowLeft/Right). */
+  resizeSelectedMidiNotes(deltaBeats: number): boolean {
+    const clip = this.selectedMidiClip;
+    if (!clip || this.selectedMidiNoteIds.length === 0) return false;
+    this.pushHistory();
+    const idSet = new Set(this.selectedMidiNoteIds);
+    for (const n of clip.notes) {
+      if (!idSet.has(n.id)) continue;
+      n.durationBeats = Math.max(0.06, Number((n.durationBeats + deltaBeats).toFixed(3)));
+    }
+    return true;
+  }
+
+  /** Ableton '0' key: mute/unmute selected MIDI notes. */
+  toggleSelectedMidiNotesMuted(): boolean {
+    const clip = this.selectedMidiClip;
+    if (!clip || this.selectedMidiNoteIds.length === 0) return false;
+    this.pushHistory();
+    const idSet = new Set(this.selectedMidiNoteIds);
+    const sel = clip.notes.filter((n) => idSet.has(n.id));
+    const anyActive = sel.some((n) => !n.muted);
+    for (const n of sel) {
+      n.muted = anyActive;
+    }
+    this.showToast(anyActive ? 'Muted selected notes' : 'Unmuted selected notes');
+    return true;
+  }
+
+  /** Ableton Legato: stretch each selected note (or all notes) to meet the next note. */
+  applyLegato(clipId?: string): void {
+    const id = clipId ?? this.selectedMidiClipId;
+    if (!id) return;
+    const found = this.findMidiClip(id);
+    if (!found || found.clip.notes.length < 2) return;
+    this.pushHistory();
+    const idSet = new Set(this.selectedMidiNoteIds);
+    const targets =
+      idSet.size > 0
+        ? found.clip.notes.filter((n) => idSet.has(n.id))
+        : [...found.clip.notes];
+    targets.sort((a, b) => a.startBeat - b.startBeat);
+    for (let i = 0; i < targets.length - 1; i++) {
+      const next = targets.find((n, idx) => idx > i && n.startBeat > targets[i].startBeat + 0.01);
+      if (next) {
+        targets[i].durationBeats = Math.max(0.06, next.startBeat - targets[i].startBeat);
+      }
+    }
+    this.showToast('Applied Legato');
+  }
+
+  /** Ableton :2 / *2 — scale timing & durations of selected (or all) notes. */
+  scaleMidiNotesTime(factor: 0.5 | 2, clipId?: string): void {
+    const id = clipId ?? this.selectedMidiClipId;
+    if (!id) return;
+    const found = this.findMidiClip(id);
+    if (!found || found.clip.notes.length === 0) return;
+    this.pushHistory();
+    const idSet = new Set(this.selectedMidiNoteIds);
+    const targets =
+      idSet.size > 0
+        ? found.clip.notes.filter((n) => idSet.has(n.id))
+        : found.clip.notes;
+    const anchor = Math.min(...targets.map((n) => n.startBeat));
+    for (const n of targets) {
+      n.startBeat = Number((anchor + (n.startBeat - anchor) * factor).toFixed(3));
+      n.durationBeats = Math.max(0.06, Number((n.durationBeats * factor).toFixed(3)));
+    }
+    this.showToast(factor === 0.5 ? 'Halved note timing (:2)' : 'Doubled note timing (*2)');
   }
 
   /** Ableton Ctrl+U: Quantize all notes in selected MIDI clip to current grid. */
@@ -797,6 +1270,51 @@ class ProjectStore {
     this.sidebarOpen = true;
   }
 
+  /** Drops a BPM-synced sample pack loop onto the selected Audio track (or creates one). */
+  async addSampleLoopToTimeline(
+    name: string,
+    buffer: AudioBuffer,
+    peaks: number[],
+  ): Promise<void> {
+    await audioEngine.ensureContext();
+    let track =
+      this.selectedTrack?.type === 'audio'
+        ? this.selectedTrack
+        : this.tracks.find((t) => t.type === 'audio');
+    if (!track) {
+      track = this.addTrack('audio', name);
+    }
+
+    this.pushHistory();
+    const bufferId = uid('smp');
+    audioEngine.registerBuffer(bufferId, buffer);
+
+    const clip: AudioClip = {
+      id: uid('clp'),
+      trackId: track.id,
+      name,
+      bufferId,
+      startTime: Math.max(0, this.snapTime(this.positionSeconds)),
+      offset: 0,
+      duration: buffer.duration,
+      sourceDuration: buffer.duration,
+      gainDb: 0,
+      pitchSemitones: 0,
+      detuneCents: 0,
+      speed: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      reversed: false,
+      disabled: false,
+      warpEnabled: true,
+      peaks,
+    };
+
+    track.clips = [...track.clips, clip];
+    this.selectClip(track.id, clip.id);
+    this.showToast(`Added "${name}" to ${track.name}`);
+  }
+
   // --- Clips ---
   async importAudioFile(
     file: File,
@@ -833,6 +1351,7 @@ class ProjectStore {
         fadeOut: 0,
         reversed: false,
         disabled: false,
+        warpEnabled: true,
         peaks: extractWaveformPeaks(buffer, 160),
       };
 
@@ -907,9 +1426,8 @@ class ProjectStore {
     const found = this.findClip(clipId);
     if (!found) return;
     const { clip } = found;
-    const speed = clip.speed || 1;
-    const maxDuration = Math.max(0.08, (clip.sourceDuration - clip.offset) / speed);
-    clip.duration = Math.max(0.08, Math.min(maxDuration, newDuration));
+    // Allow extending beyond sourceDuration so clips loop seamlessly like Ableton!
+    clip.duration = Math.max(0.08, newDuration);
     clip.fadeIn = Math.min(clip.fadeIn, clip.duration * 0.5);
     clip.fadeOut = Math.min(clip.fadeOut, clip.duration * 0.5);
   }
@@ -1208,6 +1726,7 @@ class ProjectStore {
           fadeOut: 0,
           reversed: false,
           disabled: false,
+          warpEnabled: true,
           peaks: stem.peaks,
         };
         return {
@@ -1232,7 +1751,7 @@ class ProjectStore {
         id: uid('trk'),
         name: 'Lead Synth (MIDI)',
         type: 'instrument',
-        color: '#b58cff',
+        color: '#c9a8ff',
         mute: false,
         solo: false,
         armed: false,

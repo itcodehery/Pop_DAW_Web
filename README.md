@@ -61,6 +61,8 @@ Built with **Svelte 5**, **TypeScript**, **HTML5 Canvas**, and a **100% native W
 | `Ctrl+U` | Quantize selected MIDI clip to grid |
 | `M` | Toggle Computer MIDI Keyboard (QWERTY `A–K`) |
 | `Z` / `X` | Computer MIDI Keyboard Octave Down / Up |
+| `Ctrl+S` | Save project now (auto-save also runs every few seconds) |
+| `Ctrl+Shift+R` | Export audio (WAV) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `Delete` / `Backspace` | Delete selected clip |
 
@@ -125,8 +127,9 @@ Pop_DAW_Web/
 - [x] **Phase 2 — Audio Clips, Timeline Editing & Inspector:** Ableton-style workflow — direct clip drag/move across tracks, `Ctrl+Drag` duplicate, left/right non-destructive trim, on-clip fade handles, blade/playhead split (`Ctrl+E`), copy/cut/paste, deactivate (`0`), reverse (`R`), draggable loop brace (`Ctrl+L`), pitch/detune, and normalize.
 - [x] **Phase 3 — Mixer Console & Built-in FX Rack:** Full vertical mixer console with custom faders, rotary pan knobs, live meters, Master strip, and per-track Web Audio FX chain (3-Band EQ, Tempo-Synced Stereo Delay, Convolution Reverb, Compressor, Filter, Warm Overdrive) + 100% custom-designed precision UI controls (`NumberField`, `CustomSelect`, `RotaryKnob`).
 - [x] **Phase 4 — Built-in Instruments, MIDI Piano Roll & Beat Maker:** Native Web Audio instruments (*Pop Poly Synth*, *Electric Keys*, *808/909 Drum Machine*, *Pluck/Analog Bass*) with presets & ADSR/filter knobs, interactive Canvas MIDI Piano Roll (`Ctrl+Shift+M`, `Ctrl+U` quantize, velocity, note drag/resize), 16-step Drum Beat Maker, QWERTY Musical Typing (`M`, `A–K`, `Z/X`), and Web MIDI API hardware controller support.
-- [ ] **Phase 5 — BandLab-Style Sample Packs & Live Recording:** Curated offline-ready sample packs (Lo-Fi, Trap 808, House, Indie Pop) with click-to-preview & auto-BPM sync, plus microphone & live MIDI recording.
-- [ ] **Phase 6 — Persistence, Export & Polish:** IndexedDB multi-project storage, portable `.popdaw` bundle import/export, and offline 16/24-bit WAV mixdown & stem export.
+- [x] **Phase 5 — BandLab-Style Sample Packs, Online Instrument Packs & Live Recording:** 4 BPM-synced loop packs (*Lo-Fi*, *Trap*, *House*, *Indie Pop*) with instant audition & 1-click timeline insert, 12 real multi-sampled online instrument packs streamed via FluidR3_GM (*Grand Piano*, *Nylon/Clean Guitar*, *Strings*, *Tenor Sax*, *Flute*, *Marimba*, etc.), plus live Microphone audio recording (`getUserMedia`) and live MIDI recording from QWERTY / Web MIDI.
+- [x] **Phase 6 — Persistence, Export & Polish:** Welcome screen with recent projects, IndexedDB auto-save (including recorded/imported audio), portable `.popdaw` bundle export/import, offline WAV mixdown (16/24-bit, 44.1/48 kHz, full project or loop region) and per-track stem export.
+- [x] **Theme pass:** Vicente display font (always ALL CAPS) for titles & subtitles, DM Sans for everything else, dusk-pastel palette and playful micro-interactions.
 
 ---
 

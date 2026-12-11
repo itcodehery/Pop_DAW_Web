@@ -2,6 +2,21 @@
   import { project } from '../state/project.svelte';
   import Icons from './Icons.svelte';
   import NumberField from './ui/NumberField.svelte';
+  import {
+    exportPopdaw,
+    goToWelcome,
+    saveCurrentProject,
+    startNewProject,
+  } from '../state/projectIO';
+
+  let fileMenuOpen = $state(false);
+
+  $effect(() => {
+    if (!fileMenuOpen) return;
+    const close = () => (fileMenuOpen = false);
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  });
 
   let editingName = $state(false);
   let draftName = $state('');
@@ -36,9 +51,71 @@
 <header class="topbar">
   <!-- Left: Brand, Undo/Redo, Project Breadcrumb -->
   <div class="section left">
-    <div class="brand" title="Pop DAW Web">
+    <button class="brand" title="Back to Welcome screen" onclick={() => void goToWelcome()}>
       <span class="brand-dot"></span>
       <span class="brand-name">Pop</span>
+    </button>
+
+    <div class="file-wrap">
+      <button
+        class="file-btn"
+        class:open={fileMenuOpen}
+        onpointerdown={(e) => e.stopPropagation()}
+        onclick={() => (fileMenuOpen = !fileMenuOpen)}
+      >
+        File
+      </button>
+      {#if fileMenuOpen}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="file-menu" onpointerdown={(e) => e.stopPropagation()}>
+          <button
+            class="fm-item"
+            onclick={() => {
+              fileMenuOpen = false;
+              startNewProject();
+            }}
+          >
+            <span>New Project</span>
+          </button>
+          <button
+            class="fm-item"
+            onclick={() => {
+              fileMenuOpen = false;
+              void goToWelcome();
+            }}
+          >
+            <span>Open Recent…</span>
+          </button>
+          <div class="fm-sep"></div>
+          <button
+            class="fm-item"
+            onclick={() => {
+              fileMenuOpen = false;
+              void saveCurrentProject().then(() => project.showToast('Project saved'));
+            }}
+          >
+            <span>Save</span><kbd>Ctrl+S</kbd>
+          </button>
+          <button
+            class="fm-item"
+            onclick={() => {
+              fileMenuOpen = false;
+              exportPopdaw();
+            }}
+          >
+            <span>Export Project (.popdaw)</span>
+          </button>
+          <button
+            class="fm-item"
+            onclick={() => {
+              fileMenuOpen = false;
+              project.exportDialogOpen = true;
+            }}
+          >
+            <span>Export Audio (WAV)…</span><kbd>Ctrl+Shift+R</kbd>
+          </button>
+        </div>
+      {/if}
     </div>
 
     <div class="divider"></div>
@@ -81,6 +158,13 @@
           {project.name}
         </button>
       {/if}
+      <span
+        class="save-pill mono"
+        class:busy={project.saveStatus !== 'saved'}
+        title={project.saveStatus === 'saved' ? 'All changes saved locally' : 'Saving…'}
+      >
+        {project.saveStatus === 'saved' ? 'Saved' : 'Saving…'}
+      </span>
     </div>
   </div>
 
@@ -107,8 +191,8 @@
       <button
         class="t-btn rec-btn"
         class:active={project.isRecording}
-        onclick={() => project.toggleRecord()}
-        title="Record"
+        onclick={() => void project.toggleRecord()}
+        title="Record Mic (Audio Track) or Live MIDI (MIDI Track)"
       >
         <Icons name="record" size={15} />
       </button>
@@ -246,10 +330,95 @@
   .brand {
     display: flex;
     align-items: center;
-    gap: 7px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    font-size: 14px;
+    gap: 8px;
+    font-size: 16px;
+    padding: 4px 8px;
+    border-radius: var(--radius-pill);
+  }
+
+  .brand:hover {
+    background: var(--bg-hover);
+  }
+
+  .brand-name {
+    font-size: 17px;
+  }
+
+  .file-wrap {
+    position: relative;
+  }
+
+  .file-btn {
+    height: 28px;
+    padding: 0 12px;
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .file-btn:hover,
+  .file-btn.open {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
+  .file-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    min-width: 236px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    padding: 5px;
+    box-shadow: var(--shadow-popover);
+    z-index: 400;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .fm-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    font-size: 12px;
+    color: var(--text-primary);
+    text-align: left;
+  }
+
+  .fm-item:hover {
+    background: var(--bg-hover);
+  }
+
+  .fm-item kbd {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+
+  .fm-sep {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 4px 6px;
+  }
+
+  .save-pill {
+    font-size: 10px;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-green-soft);
+    color: var(--accent-green);
+    margin-left: 4px;
+  }
+
+  .save-pill.busy {
+    background: var(--accent-amber-soft, rgba(255, 217, 142, 0.16));
+    color: var(--accent-amber);
   }
 
   .brand-dot {
@@ -257,7 +426,7 @@
     height: 9px;
     border-radius: 50%;
     background: var(--accent-blue);
-    box-shadow: 0 0 10px rgba(122, 179, 255, 0.55);
+    box-shadow: 0 0 10px rgba(165, 192, 255, 0.55);
   }
 
   .divider {

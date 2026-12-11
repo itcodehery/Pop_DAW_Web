@@ -136,13 +136,13 @@
   .step-cell {
     height: 100%;
     border-radius: 4px;
-    background: #1d1d22;
+    background: #1f1c28;
     border: 1px solid var(--border-subtle);
     transition: background 0.08s ease, border-color 0.08s ease;
   }
 
   .step-cell.beat-group {
-    background: #23232a;
+    background: #2b2637;
   }
 
   .step-cell:hover {

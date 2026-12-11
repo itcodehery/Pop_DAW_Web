@@ -1,4 +1,5 @@
 import { midiToFreq, type InstrumentConfig } from '../types';
+import { sampledInstrumentLoader } from './SampledInstrumentLoader';
 
 interface LiveVoice {
   stop: (now: number) => void;
@@ -12,7 +13,7 @@ export class InstrumentEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private liveVoices = new Map<string, LiveVoice>();
 
-  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  private getNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
     if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
       return this.noiseBuffer;
     }
@@ -28,7 +29,7 @@ export class InstrumentEngine {
 
   /** Schedule a single MIDI note for playback at exact Web Audio time. */
   scheduleNote(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     destination: AudioNode,
     config: InstrumentConfig,
     pitch: number,
@@ -43,6 +44,30 @@ export class InstrumentEngine {
     }
 
     const dur = Math.max(0.04, durationSec);
+    if (config.type === 'sampledPack' && config.onlinePackId) {
+      const sample = sampledInstrumentLoader.getSampleForPitch(
+        config.onlinePackId,
+        pitch,
+      );
+      if (sample) {
+        this.scheduleSampledNote(
+          ctx,
+          destination,
+          config,
+          sample.buffer,
+          sample.playbackRate,
+          vel,
+          startTime,
+          dur,
+        );
+        return;
+      }
+      // Trigger lazy load in background & fall back to electricKeys so audio never drops
+      void sampledInstrumentLoader.loadPack(ctx, config.onlinePackId);
+      this.scheduleElectricKeys(ctx, destination, config, pitch, vel, startTime, dur);
+      return;
+    }
+
     if (config.type === 'electricKeys') {
       this.scheduleElectricKeys(ctx, destination, config, pitch, vel, startTime, dur);
     } else if (config.type === 'pluckBass') {
@@ -55,7 +80,7 @@ export class InstrumentEngine {
   /** Trigger a live sustained note (QWERTY, on-screen piano, or Web MIDI). */
   noteOn(
     trackId: string,
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     destination: AudioNode,
     config: InstrumentConfig,
     pitch: number,
@@ -74,6 +99,51 @@ export class InstrumentEngine {
     if (existing) {
       existing.stop(now);
       this.liveVoices.delete(key);
+    }
+
+    // Online multi-sampled instrument pack live voice
+    if (config.type === 'sampledPack' && config.onlinePackId) {
+      const sample = sampledInstrumentLoader.getSampleForPitch(
+        config.onlinePackId,
+        pitch,
+      );
+      if (sample) {
+        const src = ctx.createBufferSource();
+        src.buffer = sample.buffer;
+        src.playbackRate.value = sample.playbackRate;
+        src.detune.value = config.detune;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = config.cutoffHz;
+        filter.Q.value = config.resonance;
+
+        const env = ctx.createGain();
+        const peak = 0.85 * vel;
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(peak, now + Math.max(0.004, config.attack));
+
+        src.connect(filter);
+        filter.connect(env);
+        env.connect(destination);
+        src.start(now);
+
+        this.liveVoices.set(key, {
+          stop: (stopTime: number) => {
+            const rel = Math.max(0.05, config.release);
+            env.gain.cancelScheduledValues(stopTime);
+            env.gain.setValueAtTime(Math.max(0.0001, env.gain.value), stopTime);
+            env.gain.exponentialRampToValueAtTime(0.0001, stopTime + rel);
+            try {
+              src.stop(stopTime + rel + 0.03);
+            } catch {
+              // ignore
+            }
+          },
+        });
+        return;
+      }
+      void sampledInstrumentLoader.loadPack(ctx, config.onlinePackId);
     }
 
     const freq = midiToFreq(pitch);
@@ -180,7 +250,7 @@ export class InstrumentEngine {
     });
   }
 
-  noteOff(trackId: string, ctx: AudioContext, pitch: number): void {
+  noteOff(trackId: string, ctx: BaseAudioContext, pitch: number): void {
     const key = `${trackId}:${pitch}`;
     const voice = this.liveVoices.get(key);
     if (voice) {
@@ -189,7 +259,7 @@ export class InstrumentEngine {
     }
   }
 
-  stopAllLiveVoices(ctx: AudioContext | null): void {
+  stopAllLiveVoices(ctx: BaseAudioContext | null): void {
     if (!ctx) return;
     const now = ctx.currentTime;
     for (const voice of this.liveVoices.values()) {
@@ -198,8 +268,46 @@ export class InstrumentEngine {
     this.liveVoices.clear();
   }
 
+  private scheduleSampledNote(
+    ctx: BaseAudioContext,
+    destination: AudioNode,
+    config: InstrumentConfig,
+    buffer: AudioBuffer,
+    playbackRate: number,
+    vel: number,
+    t: number,
+    dur: number,
+  ): void {
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = playbackRate;
+    src.detune.value = config.detune;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = config.cutoffHz;
+    filter.Q.value = config.resonance;
+
+    const env = ctx.createGain();
+    const peak = 0.85 * vel;
+    const atk = Math.min(dur * 0.4, Math.max(0.004, config.attack));
+    const rel = Math.max(0.05, config.release);
+
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(peak, t + atk);
+    env.gain.setValueAtTime(peak, t + dur);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + dur + rel);
+
+    src.connect(filter);
+    filter.connect(env);
+    env.connect(destination);
+
+    src.start(t);
+    src.stop(t + dur + rel + 0.03);
+  }
+
   private schedulePolySynth(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     destination: AudioNode,
     config: InstrumentConfig,
     pitch: number,
@@ -250,7 +358,7 @@ export class InstrumentEngine {
   }
 
   private scheduleElectricKeys(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     destination: AudioNode,
     config: InstrumentConfig,
     pitch: number,
@@ -311,7 +419,7 @@ export class InstrumentEngine {
   }
 
   private schedulePluckBass(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     destination: AudioNode,
     config: InstrumentConfig,
     pitch: number,
@@ -359,7 +467,7 @@ export class InstrumentEngine {
 
   /** Synthesized 808 / 909 / Lo-Fi Drum Machine mapped to GM drum pitches. */
   private triggerDrum(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     destination: AudioNode,
     config: InstrumentConfig,
     pitch: number,

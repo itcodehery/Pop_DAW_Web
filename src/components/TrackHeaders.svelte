@@ -2,6 +2,69 @@
   import { project } from '../state/project.svelte';
   import Icons from './Icons.svelte';
 
+  const PALETTE = [
+    '#a5c0ff', '#8fe0e8', '#a8e6c1', '#c5e86c',
+    '#ffd98e', '#f2a35e', '#ff9fb2', '#f57fb0',
+    '#c9a8ff', '#8f94ff', '#b9b0cc', '#e8e1f1',
+  ];
+
+  let menu = $state<{ x: number; y: number; trackId: string } | null>(null);
+  let renamingId = $state<string | null>(null);
+  let renameDraft = $state('');
+  let hexDraft = $state('');
+
+  let menuTrack = $derived(
+    menu ? (project.tracks.find((t) => t.id === menu!.trackId) ?? null) : null,
+  );
+
+  $effect(() => {
+    if (!menu) return;
+    const close = () => (menu = null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') menu = null;
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  });
+
+  function openMenu(e: MouseEvent, trackId: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    project.selectTrack(trackId);
+    const t = project.tracks.find((tr) => tr.id === trackId);
+    hexDraft = t?.color ?? '';
+    menu = {
+      x: Math.min(e.clientX, window.innerWidth - 236),
+      y: Math.min(e.clientY, window.innerHeight - 340),
+      trackId,
+    };
+  }
+
+  function startRename(trackId: string) {
+    const t = project.tracks.find((tr) => tr.id === trackId);
+    if (!t) return;
+    renameDraft = t.name;
+    renamingId = trackId;
+    menu = null;
+  }
+
+  function commitRename() {
+    if (renamingId) project.renameTrack(renamingId, renameDraft);
+    renamingId = null;
+  }
+
+  function applyHex() {
+    const v = hexDraft.trim();
+    const norm = v.startsWith('#') ? v : `#${v}`;
+    if (/^#[0-9a-fA-F]{6}$/.test(norm) && menu) {
+      project.setTrackColor(menu.trackId, norm.toLowerCase());
+    }
+  }
+
   let listEl = $state<HTMLDivElement | null>(null);
 
   $effect(() => {
@@ -38,6 +101,8 @@
         class="track-header"
         class:selected
         onclick={() => project.selectTrack(track.id)}
+        oncontextmenu={(e) => openMenu(e, track.id)}
+        ondblclick={() => startRename(track.id)}
       >
         <div class="color-bar" style:background={track.color}></div>
 
@@ -47,7 +112,24 @@
               <span class="type-tag mono" class:midi={track.type !== 'audio'}>
                 {track.type === 'audio' ? 'AUD' : track.type === 'drums' ? 'DRM' : 'MIDI'}
               </span>
-              <span class="track-name" title={track.name}>{track.name}</span>
+              {#if renamingId === track.id}
+                <!-- svelte-ignore a11y_autofocus -->
+                <input
+                  class="rename-input"
+                  type="text"
+                  autofocus
+                  bind:value={renameDraft}
+                  onclick={(e) => e.stopPropagation()}
+                  ondblclick={(e) => e.stopPropagation()}
+                  onblur={commitRename}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') commitRename();
+                    if (e.key === 'Escape') renamingId = null;
+                  }}
+                />
+              {:else}
+                <span class="track-name" title={track.name}>{track.name}</span>
+              {/if}
             </div>
             <button
               class="del-btn"
@@ -125,7 +207,216 @@
   </div>
 </div>
 
+{#if menu && menuTrack}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="track-menu"
+    style:left={`${menu.x}px`}
+    style:top={`${menu.y}px`}
+    onpointerdown={(e) => e.stopPropagation()}
+  >
+    <div class="tm-title">
+      <span class="tm-dot" style:background={menuTrack.color}></span>
+      <span>{menuTrack.name}</span>
+    </div>
+
+    <button class="tm-item" onclick={() => startRename(menuTrack.id)}>
+      <span>Rename</span><kbd>Dbl-Click</kbd>
+    </button>
+    <button
+      class="tm-item"
+      onclick={() => {
+        project.duplicateTrack(menuTrack.id);
+        menu = null;
+      }}
+    >
+      <span>Duplicate Track</span>
+    </button>
+    <button
+      class="tm-item"
+      onclick={() => {
+        project.openTrackFx(menuTrack.id);
+        menu = null;
+      }}
+    >
+      <span>Open FX Chain</span>
+    </button>
+
+    <div class="tm-sep"></div>
+    <div class="tm-label">Track Color</div>
+    <div class="swatch-grid">
+      {#each PALETTE as c}
+        <button
+          class="swatch"
+          class:active={menuTrack.color.toLowerCase() === c}
+          style:background={c}
+          onclick={() => {
+            project.setTrackColor(menuTrack.id, c);
+            hexDraft = c;
+          }}
+          aria-label={`Set color ${c}`}
+        ></button>
+      {/each}
+    </div>
+    <div class="hex-row">
+      <span class="hex-preview" style:background={menuTrack.color}></span>
+      <input
+        class="hex-input mono"
+        type="text"
+        maxlength="7"
+        placeholder="#a5c0ff"
+        bind:value={hexDraft}
+        onkeydown={(e) => {
+          if (e.key === 'Enter') applyHex();
+        }}
+        onblur={applyHex}
+      />
+    </div>
+
+    <div class="tm-sep"></div>
+    <button
+      class="tm-item danger"
+      onclick={() => {
+        project.removeTrack(menuTrack.id);
+        menu = null;
+      }}
+    >
+      <span>Delete Track</span>
+    </button>
+  </div>
+{/if}
+
 <style>
+  .rename-input {
+    width: 100%;
+    min-width: 0;
+    height: 20px;
+    padding: 0 5px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .track-menu {
+    position: fixed;
+    width: 224px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    padding: 5px;
+    box-shadow: var(--shadow-popover);
+    z-index: 300;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .tm-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 9px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 3px;
+  }
+
+  .tm-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+
+  .tm-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--text-primary);
+    text-align: left;
+  }
+
+  .tm-item:hover {
+    background: var(--bg-hover);
+  }
+
+  .tm-item.danger {
+    color: var(--accent-red);
+  }
+
+  .tm-item.danger:hover {
+    background: var(--accent-red-soft);
+  }
+
+  .tm-item kbd {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+
+  .tm-sep {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 4px 6px;
+  }
+
+  .tm-label {
+    padding: 3px 9px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+  }
+
+  .swatch-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 6px;
+    padding: 4px 9px 6px;
+  }
+
+  .swatch {
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    transition: transform 0.1s ease;
+  }
+
+  .swatch:hover {
+    transform: scale(1.12);
+  }
+
+  .swatch.active {
+    border-color: #fff;
+  }
+
+  .hex-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 2px 9px 4px;
+  }
+
+  .hex-preview {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border: 1px solid var(--border-default);
+    flex-shrink: 0;
+  }
+
+  .hex-input {
+    flex: 1;
+    min-width: 0;
+    height: 24px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
   .headers-col {
     width: var(--track-header-width);
     background: var(--bg-surface);

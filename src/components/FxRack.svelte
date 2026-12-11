@@ -492,7 +492,7 @@
   .power-dot.on {
     background: var(--accent-blue);
     border-color: var(--accent-blue);
-    box-shadow: 0 0 8px rgba(122, 179, 255, 0.6);
+    box-shadow: 0 0 8px rgba(165, 192, 255, 0.6);
   }
 
   .fx-name {
