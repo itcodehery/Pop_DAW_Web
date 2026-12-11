@@ -43,7 +43,12 @@
 
         <div class="track-main">
           <div class="row-top">
-            <span class="track-name" title={track.name}>{track.name}</span>
+            <div class="name-wrap">
+              <span class="type-tag mono" class:midi={track.type !== 'audio'}>
+                {track.type === 'audio' ? 'AUD' : track.type === 'drums' ? 'DRM' : 'MIDI'}
+              </span>
+              <span class="track-name" title={track.name}>{track.name}</span>
+            </div>
             <button
               class="del-btn"
               onclick={(e) => {
@@ -208,6 +213,30 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+  }
+
+  .name-wrap {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .type-tag {
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .type-tag.midi {
+    background: var(--accent-blue-soft);
+    color: var(--accent-blue);
   }
 
   .track-name {

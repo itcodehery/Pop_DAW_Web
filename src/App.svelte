@@ -9,6 +9,24 @@
   import BottomDock from './components/BottomDock.svelte';
 
   onMount(() => {
+    // Ableton Computer MIDI Keyboard mapping (A-K = C..C octave)
+    const QWERTY_NOTE_MAP: Record<string, number> = {
+      a: 0,
+      w: 1,
+      s: 2,
+      e: 3,
+      d: 4,
+      f: 5,
+      t: 6,
+      g: 7,
+      y: 8,
+      h: 9,
+      u: 10,
+      j: 11,
+      k: 12,
+    };
+    const heldQwertyPitches = new Map<string, number>();
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isEditing =
@@ -20,6 +38,27 @@
       if (isEditing) return;
 
       const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      // Computer MIDI Keyboard (QWERTY) when no Ctrl/Alt modifier
+      if (!mod && !e.altKey && project.computerMidiEnabled) {
+        if (key === 'z') {
+          project.qwertyOctave = Math.max(1, project.qwertyOctave - 1);
+          project.showToast(`Keyboard Octave: C${project.qwertyOctave}`);
+          return;
+        }
+        if (key === 'x') {
+          project.qwertyOctave = Math.min(7, project.qwertyOctave + 1);
+          project.showToast(`Keyboard Octave: C${project.qwertyOctave}`);
+          return;
+        }
+        if (key in QWERTY_NOTE_MAP && !e.repeat && !heldQwertyPitches.has(key)) {
+          const pitch = (project.qwertyOctave + 1) * 12 + QWERTY_NOTE_MAP[key];
+          heldQwertyPitches.set(key, pitch);
+          void project.playLiveNoteOn(pitch, 0.85);
+          return;
+        }
+      }
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -27,29 +66,110 @@
       } else if (e.key === 'Home') {
         e.preventDefault();
         project.rewind();
-      } else if (mod && e.key.toLowerCase() === 'z') {
+      } else if (mod && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) project.redo();
         else project.undo();
-      } else if (mod && e.key.toLowerCase() === 'y') {
+      } else if (mod && key === 'y') {
         e.preventDefault();
         project.redo();
-      } else if (!mod && e.key.toLowerCase() === 'l') {
+      } else if (mod && key === 'e') {
+        e.preventDefault();
+        project.splitSelectedClipAtPlayhead();
+      } else if (mod && key === 'd') {
+        e.preventDefault();
+        project.duplicateSelectedClip();
+      } else if (mod && key === 'c') {
+        e.preventDefault();
+        project.copySelectedClip();
+      } else if (mod && key === 'x') {
+        e.preventDefault();
+        project.cutSelectedClip();
+      } else if (mod && key === 'v') {
+        e.preventDefault();
+        project.pasteClipAtPlayhead();
+      } else if (mod && key === 'l') {
+        e.preventDefault();
+        project.loopSelectedClip();
+      } else if (mod && e.key === '1') {
+        e.preventDefault();
+        project.narrowGrid();
+      } else if (mod && e.key === '2') {
+        e.preventDefault();
+        project.widenGrid();
+      } else if (mod && e.key === '4') {
+        e.preventDefault();
+        project.snapEnabled = !project.snapEnabled;
+        project.showToast(project.snapEnabled ? 'Snap to Grid: On' : 'Snap to Grid: Off');
+      } else if (mod && key === 't') {
+        e.preventDefault();
+        if (e.shiftKey) project.addTrack('instrument', 'MIDI Track');
+        else project.addTrack('audio');
+      } else if (mod && key === 'b') {
+        e.preventDefault();
+        project.sidebarOpen = !project.sidebarOpen;
+      } else if (mod && e.shiftKey && key === 'm') {
+        e.preventDefault();
+        project.createMidiClip();
+      } else if (mod && key === 'u') {
+        e.preventDefault();
+        project.quantizeMidiClip();
+      } else if (!mod && key === 'm') {
+        e.preventDefault();
+        project.computerMidiEnabled = !project.computerMidiEnabled;
+        project.showToast(
+          project.computerMidiEnabled
+            ? `QWERTY MIDI: On (Oct C${project.qwertyOctave})`
+            : 'QWERTY MIDI: Off',
+        );
+      } else if (!mod && key === 'l') {
         e.preventDefault();
         project.toggleLoop();
+      } else if (!mod && e.key === '0') {
+        e.preventDefault();
+        project.toggleClipDisabled();
+      } else if (!mod && key === 'r') {
+        e.preventDefault();
+        project.toggleClipReverse();
+      } else if (!mod && key === 'b') {
+        e.preventDefault();
+        project.activeTool = project.activeTool === 'split' ? 'select' : 'split';
+        project.showToast(project.activeTool === 'split' ? 'Split Tool' : 'Select Tool');
+      } else if (!mod && (e.key === '+' || e.key === '=')) {
+        e.preventDefault();
+        project.zoomIn();
+      } else if (!mod && e.key === '-') {
+        e.preventDefault();
+        project.zoomOut();
       } else if (e.shiftKey && e.key === 'Tab') {
         e.preventDefault();
         project.toggleBottomPanel();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (project.selectedClipId) {
+        if (project.bottomPanelOpen && project.bottomPanelTab === 'pianoRoll' && project.selectedMidiNoteId) {
+          e.preventDefault();
+          project.deleteSelectedMidiNote();
+        } else if (project.selectedClipId || project.selectedMidiClipId) {
           e.preventDefault();
           project.deleteSelectedClip();
         }
       }
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const pitch = heldQwertyPitches.get(key);
+      if (pitch !== undefined) {
+        heldQwertyPitches.delete(key);
+        project.playLiveNoteOff(pitch);
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
   });
 </script>
 

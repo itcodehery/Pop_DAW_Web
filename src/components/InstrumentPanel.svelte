@@ -1,0 +1,488 @@
+<script lang="ts">
+  import { project } from '../state/project.svelte';
+  import {
+    createDefaultInstrument,
+    DRUM_PADS,
+    INSTRUMENT_PRESETS,
+    type InstrumentType,
+  } from '../audio/types';
+  import CustomSelect from './ui/CustomSelect.svelte';
+  import RotaryKnob from './ui/RotaryKnob.svelte';
+
+  const instrumentOptions = [
+    { value: 'polySynth', label: 'Pop Poly Synth' },
+    { value: 'electricKeys', label: 'Electric Keys' },
+    { value: 'drumMachine', label: '808 / 909 Drums' },
+    { value: 'pluckBass', label: 'Pluck / Analog Bass' },
+  ];
+
+  const waveOptions = [
+    { value: 'sawtooth', label: 'Sawtooth' },
+    { value: 'square', label: 'Square' },
+    { value: 'triangle', label: 'Triangle' },
+    { value: 'sine', label: 'Sine' },
+  ];
+
+  const miniKeys = [
+    { offset: 0, black: false, label: 'C' },
+    { offset: 1, black: true, label: '' },
+    { offset: 2, black: false, label: 'D' },
+    { offset: 3, black: true, label: '' },
+    { offset: 4, black: false, label: 'E' },
+    { offset: 5, black: false, label: 'F' },
+    { offset: 6, black: true, label: '' },
+    { offset: 7, black: false, label: 'G' },
+    { offset: 8, black: true, label: '' },
+    { offset: 9, black: false, label: 'A' },
+    { offset: 10, black: true, label: '' },
+    { offset: 11, black: false, label: 'B' },
+    { offset: 12, black: false, label: 'C' },
+  ];
+
+  let activeTrack = $derived(project.selectedTrack);
+  let inst = $derived(
+    activeTrack
+      ? (activeTrack.instrument ??
+          createDefaultInstrument(
+            activeTrack.type === 'drums' ? 'drumMachine' : 'polySynth',
+          ))
+      : null,
+  );
+  let presetOptions = $derived(
+    inst
+      ? Object.keys(INSTRUMENT_PRESETS[inst.type]).map((name) => ({
+          value: name,
+          label: name,
+        }))
+      : [],
+  );
+</script>
+
+{#if activeTrack && inst}
+  <div class="inst-panel">
+    <div class="track-pill">
+      <span class="swatch" style:background={activeTrack.color}></span>
+      <span class="t-name">{activeTrack.name}</span>
+      <button
+        class="new-clip-btn"
+        onclick={() => project.createMidiClip(activeTrack.id)}
+        title="Insert Empty MIDI Clip (Ctrl+Shift+M)"
+      >
+        + MIDI Clip
+      </button>
+    </div>
+
+    <div class="field-group">
+      <span class="label">Instrument</span>
+      <CustomSelect
+        value={inst.type}
+        options={instrumentOptions}
+        compact
+        onchange={(v) =>
+          project.setTrackInstrumentType(activeTrack.id, v as InstrumentType)}
+      />
+    </div>
+
+    <div class="field-group">
+      <span class="label">Preset</span>
+      <CustomSelect
+        value={inst.preset}
+        options={presetOptions}
+        compact
+        onchange={(v) => project.setTrackInstrumentPreset(activeTrack.id, v)}
+      />
+    </div>
+
+    {#if inst.type === 'polySynth' || inst.type === 'pluckBass'}
+      <div class="field-group">
+        <span class="label">Waveform</span>
+        <CustomSelect
+          value={inst.waveform}
+          options={waveOptions}
+          compact
+          onchange={(v) =>
+            project.updateTrackInstrument(activeTrack.id, {
+              waveform: v as OscillatorType,
+            })}
+        />
+      </div>
+    {/if}
+
+    <div class="card">
+      <div class="card-head">Tone & Envelope</div>
+      <div class="knob-grid">
+        <RotaryKnob
+          label="Cutoff"
+          value={inst.cutoffHz}
+          min={120}
+          max={14000}
+          step={50}
+          defaultValue={2400}
+          formatValue={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}Hz`)}
+          onchange={(v) => project.updateTrackInstrument(activeTrack.id, { cutoffHz: v })}
+        />
+        <RotaryKnob
+          label="Reso"
+          value={inst.resonance}
+          min={0.5}
+          max={12}
+          step={0.1}
+          defaultValue={1.5}
+          formatValue={(v) => `Q ${v.toFixed(1)}`}
+          onchange={(v) => project.updateTrackInstrument(activeTrack.id, { resonance: v })}
+        />
+        <RotaryKnob
+          label="Detune"
+          value={inst.detune}
+          min={-24}
+          max={30}
+          step={1}
+          defaultValue={6}
+          bipolar
+          formatValue={(v) => `${v} ct`}
+          onchange={(v) => project.updateTrackInstrument(activeTrack.id, { detune: v })}
+        />
+        <RotaryKnob
+          label="Attack"
+          value={inst.attack}
+          min={0.002}
+          max={0.8}
+          step={0.005}
+          defaultValue={0.01}
+          formatValue={(v) => `${Math.round(v * 1000)}ms`}
+          onchange={(v) => project.updateTrackInstrument(activeTrack.id, { attack: v })}
+        />
+        <RotaryKnob
+          label="Decay"
+          value={inst.decay}
+          min={0.04}
+          max={1.5}
+          step={0.02}
+          defaultValue={0.25}
+          formatValue={(v) => `${v.toFixed(2)}s`}
+          onchange={(v) => project.updateTrackInstrument(activeTrack.id, { decay: v })}
+        />
+        <RotaryKnob
+          label="Release"
+          value={inst.release}
+          min={0.03}
+          max={1.8}
+          step={0.02}
+          defaultValue={0.25}
+          formatValue={(v) => `${v.toFixed(2)}s`}
+          onchange={(v) => project.updateTrackInstrument(activeTrack.id, { release: v })}
+        />
+      </div>
+    </div>
+
+    <!-- Live Audition Pads / Mini Keys -->
+    <div class="card">
+      <div class="card-head">
+        <span>{inst.type === 'drumMachine' ? 'Drum Pads' : `Audition (Oct ${project.qwertyOctave})`}</span>
+        <span class="sub-hint mono">Keys: A–L</span>
+      </div>
+
+      {#if inst.type === 'drumMachine'}
+        <div class="pad-grid">
+          {#each DRUM_PADS as pad (pad.pitch)}
+            <button
+              class="drum-pad"
+              class:lit={project.activeLiveNotes.includes(pad.pitch)}
+              onpointerdown={() => void project.playLiveNoteOn(pad.pitch, 0.9, activeTrack.id)}
+              onpointerup={() => project.playLiveNoteOff(pad.pitch, activeTrack.id)}
+            >
+              <span class="pad-short mono">{pad.short}</span>
+              <span class="pad-name">{pad.name}</span>
+            </button>
+          {/each}
+        </div>
+      {:else}
+        <div class="mini-keyboard">
+          {#each miniKeys as k}
+            {@const pitch = (project.qwertyOctave + 1) * 12 + k.offset}
+            <button
+              class="m-key"
+              class:black={k.black}
+              class:lit={project.activeLiveNotes.includes(pitch)}
+              onpointerdown={() => void project.playLiveNoteOn(pitch, 0.85, activeTrack.id)}
+              onpointerup={() => project.playLiveNoteOff(pitch, activeTrack.id)}
+              onpointerleave={() => {
+                if (project.activeLiveNotes.includes(pitch)) {
+                  project.playLiveNoteOff(pitch, activeTrack.id);
+                }
+              }}
+            >
+              {#if !k.black}<span>{k.label}</span>{/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    <!-- QWERTY + Web MIDI Controls -->
+    <div class="midi-io">
+      <div class="io-row">
+        <span class="io-label">QWERTY Keyboard <span class="kbd">M</span></span>
+        <button
+          class="switch"
+          class:on={project.computerMidiEnabled}
+          onclick={() => (project.computerMidiEnabled = !project.computerMidiEnabled)}
+          aria-label="Toggle QWERTY MIDI Keyboard"
+        >
+          <span class="knob"></span>
+        </button>
+      </div>
+
+      <button class="midi-btn" onclick={() => void project.connectWebMidi()}>
+        {#if project.webMidiConnected}
+          Web MIDI: {project.midiDevices.length} device{project.midiDevices.length === 1 ? '' : 's'}
+        {:else}
+          Connect Hardware MIDI Controller
+        {/if}
+      </button>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .inst-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .track-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 7px 9px;
+  }
+
+  .swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .t-name {
+    font-size: 12px;
+    font-weight: 600;
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .new-clip-btn {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 3px 7px;
+    border-radius: var(--radius-xs);
+    background: var(--accent-blue-soft);
+    color: var(--accent-blue);
+  }
+
+  .new-clip-btn:hover {
+    background: var(--accent-blue);
+    color: var(--text-inverse);
+  }
+
+  .field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .label {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .sub-hint {
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+
+  .knob-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    justify-items: center;
+    gap: 10px 6px;
+  }
+
+  .pad-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+  }
+
+  .drum-pad {
+    height: 46px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    transition: background 0.08s ease, border-color 0.08s ease, transform 0.06s ease;
+  }
+
+  .drum-pad:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-default);
+  }
+
+  .drum-pad.lit,
+  .drum-pad:active {
+    background: var(--accent-blue-soft);
+    border-color: var(--accent-blue);
+    transform: scale(0.96);
+  }
+
+  .pad-short {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+
+  .pad-name {
+    font-size: 9px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 92%;
+  }
+
+  .mini-keyboard {
+    display: flex;
+    height: 58px;
+    gap: 2px;
+  }
+
+  .m-key {
+    flex: 1;
+    border-radius: 0 0 5px 5px;
+    background: #e8e8ee;
+    color: #27272d;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 4px;
+    font-size: 9px;
+    font-weight: 700;
+    transition: background 0.06s ease;
+  }
+
+  .m-key.black {
+    background: #17171b;
+    color: #fff;
+    height: 62%;
+    flex: 0.72;
+    margin: 0 -4px;
+    z-index: 2;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+
+  .m-key.lit {
+    background: var(--accent-blue);
+    color: var(--text-inverse);
+  }
+
+  .midi-io {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .io-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+  }
+
+  .io-label {
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .kbd {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+    margin-left: 4px;
+  }
+
+  .switch {
+    width: 34px;
+    height: 18px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-active);
+    position: relative;
+    transition: background 0.14s ease;
+  }
+
+  .switch.on {
+    background: var(--accent-blue);
+  }
+
+  .knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--text-primary);
+    transition: transform 0.14s ease;
+  }
+
+  .switch.on .knob {
+    transform: translateX(16px);
+  }
+
+  .midi-btn {
+    height: 32px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--border-default);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  .midi-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+</style>

@@ -1,9 +1,12 @@
 import { Metronome } from './Metronome';
 import { TrackNode } from './TrackNode';
+import { instrumentEngine } from './instruments/InstrumentEngine';
 import {
+  createDefaultInstrument,
   createReversedBuffer,
   dbToGain,
   type AudioClip,
+  type InstrumentConfig,
   type Track,
 } from './types';
 
@@ -61,6 +64,7 @@ export class AudioEngine {
   private nextMetronomeBeatIndex = 0;
   private activeSources = new Set<ScheduledSource>();
   private scheduledClipIdsInCycle = new Set<string>();
+  private scheduledMidiNoteKeys = new Set<string>();
 
   // External state getter so scheduler always sees fresh tracks/clips
   private getTracksCallback: () => Track[] = () => [];
@@ -166,6 +170,7 @@ export class AudioEngine {
       node.setPan(track.pan);
       const audible = anySolo ? track.solo && !track.mute : !track.mute;
       node.setAudible(audible);
+      node.syncEffects(track.effects ?? [], this.bpm);
     }
   }
 
@@ -182,6 +187,7 @@ export class AudioEngine {
       this.nextMetronomeBeatIndex = Math.ceil(this._positionSeconds / beatDuration);
     }
     this.bpm = clamped;
+    this.syncTracks(this.getTracksCallback());
   }
 
   setTimeSignature(numerator: number): void {
@@ -234,6 +240,7 @@ export class AudioEngine {
     this.playStartContextTime = ctx.currentTime;
     this.lastScheduledUntil = this._positionSeconds;
     this.scheduledClipIdsInCycle.clear();
+    this.scheduledMidiNoteKeys.clear();
 
     const beatDuration = 60 / this.bpm;
     this.nextMetronomeBeatIndex = Math.ceil(this._positionSeconds / beatDuration - 0.0001);
@@ -288,6 +295,26 @@ export class AudioEngine {
     }
     this.activeSources.clear();
     this.scheduledClipIdsInCycle.clear();
+    this.scheduledMidiNoteKeys.clear();
+  }
+
+  /** Trigger a live instrument note on a track (QWERTY, Piano Roll preview, or Web MIDI). */
+  async triggerLiveNoteOn(
+    trackId: string,
+    config: InstrumentConfig,
+    pitch: number,
+    velocity = 0.85,
+  ): Promise<void> {
+    const ctx = await this.ensureContext();
+    this.syncTracks(this.getTracksCallback());
+    const trackNode = this.trackNodes.get(trackId);
+    if (!trackNode) return;
+    instrumentEngine.noteOn(trackId, ctx, trackNode.input, config, pitch, velocity);
+  }
+
+  triggerLiveNoteOff(trackId: string, pitch: number): void {
+    if (!this.ctx) return;
+    instrumentEngine.noteOff(trackId, this.ctx, pitch);
   }
 
   private schedulerTick(): void {
@@ -304,6 +331,7 @@ export class AudioEngine {
       currentPos = this.loopStart;
       this.lastScheduledUntil = this.loopStart;
       this.scheduledClipIdsInCycle.clear();
+      this.scheduledMidiNoteKeys.clear();
 
       const beatDuration = 60 / this.bpm;
       this.nextMetronomeBeatIndex = Math.ceil(this.loopStart / beatDuration - 0.0001);
@@ -334,8 +362,9 @@ export class AudioEngine {
       this.nextMetronomeBeatIndex = Math.ceil(effectiveEnd / beatDuration);
     }
 
-    // 2. Schedule audio clips starting in [lastScheduledUntil, effectiveEnd]
+    // 2. Schedule audio clips & MIDI notes starting in [lastScheduledUntil, effectiveEnd]
     const tracks = this.getTracksCallback();
+    const beatDur = 60 / this.bpm;
     for (const track of tracks) {
       const trackNode = this.trackNodes.get(track.id);
       if (!trackNode) continue;
@@ -350,6 +379,49 @@ export class AudioEngine {
             this.playStartContextTime + (clip.startTime - this.playStartOffsetSeconds);
           this.scheduleClip(clip, trackNode, Math.max(now, ctxStartTime), 0);
           this.scheduledClipIdsInCycle.add(clip.id);
+        }
+      }
+
+      // Schedule MIDI clip notes
+      const midiClips = track.midiClips ?? [];
+      if (midiClips.length > 0) {
+        const instConfig =
+          track.instrument ??
+          createDefaultInstrument(track.type === 'drums' ? 'drumMachine' : 'polySynth');
+
+        for (const mClip of midiClips) {
+          if (mClip.disabled) continue;
+          const clipEnd = mClip.startTime + mClip.duration;
+          if (clipEnd < this.lastScheduledUntil || mClip.startTime > effectiveEnd) continue;
+
+          for (const note of mClip.notes) {
+            const noteStartSec = mClip.startTime + note.startBeat * beatDur;
+            if (noteStartSec >= clipEnd - 0.001) continue;
+            if (
+              noteStartSec >= this.lastScheduledUntil - 0.005 &&
+              noteStartSec < effectiveEnd
+            ) {
+              const key = `${mClip.id}:${note.id}`;
+              if (this.scheduledMidiNoteKeys.has(key)) continue;
+              this.scheduledMidiNoteKeys.add(key);
+
+              const noteDurSec = Math.min(
+                note.durationBeats * beatDur,
+                clipEnd - noteStartSec,
+              );
+              const ctxStartTime =
+                this.playStartContextTime + (noteStartSec - this.playStartOffsetSeconds);
+              instrumentEngine.scheduleNote(
+                this.ctx,
+                trackNode.input,
+                instConfig,
+                note.pitch,
+                note.velocity,
+                Math.max(now, ctxStartTime),
+                Math.max(0.04, noteDurSec),
+              );
+            }
+          }
         }
       }
     }
@@ -380,7 +452,7 @@ export class AudioEngine {
     whenCtxTime: number,
     skipIntoClipSec: number,
   ): void {
-    if (!this.ctx) return;
+    if (!this.ctx || clip.disabled) return;
     let buffer = this.buffers.get(clip.bufferId);
     if (!buffer) return;
 
@@ -407,7 +479,12 @@ export class AudioEngine {
 
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
-    source.playbackRate.value = Math.max(0.25, Math.min(4.0, clip.speed || 1));
+    const speed = Math.max(0.25, Math.min(4.0, clip.speed || 1));
+    source.playbackRate.value = speed;
+    const totalDetune = (clip.pitchSemitones || 0) * 100 + (clip.detuneCents || 0);
+    if (totalDetune !== 0) {
+      source.detune.value = totalDetune;
+    }
 
     const clipGain = this.ctx.createGain();
     const baseGain = dbToGain(clip.gainDb);

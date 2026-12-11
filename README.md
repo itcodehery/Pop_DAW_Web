@@ -15,36 +15,54 @@ Built with **Svelte 5**, **TypeScript**, **HTML5 Canvas**, and a **100% native W
 
 ---
 
-## Current Features (Phase 1)
+## Current Features (Phases 1 & 2)
 
 - **Native Web Audio Engine (`src/audio/`)**
   - Master bus with output gain, mute, peak limiter, and live output metering
   - Sample-accurate lookahead scheduler for audio clips and synthesized metronome clicks
   - Per-track routing (`Gain -> StereoPanner -> Mute/Solo -> Analyser -> Master`) with real-time track level meters
-  - Seamless loop playback with configurable loop region
+  - Seamless loop playback with draggable loop brace
+  - Clip-level pitch transpose (`±24 st`), fine detune (`±50 ct`), playback speed (`0.25x–4.0x`), fade-in/out ramps, reverse, deactivate/mute, and `-0.3 dBFS` peak normalization
   - Procedural **Starter Demo Generator** (`OfflineAudioContext`) that renders a 3-track loop (*909 Drums*, *Warm Rhodes Chords*, *Sub Bass*) on demand
-- **Studio Shell & Timeline (`src/components/`)**
-  - Top transport bar (Rewind, Skip Forward, Stop, Play/Pause, Record, Loop, Timecode + `Bar.Beat`, BPM, Time Signature, Metronome)
-  - Slim left icon rail + collapsible drawer (**Sound Settings Inspector**, **Quick Create Track Palette**, and studio settings)
-  - HiDPI Canvas timeline with rounded waveform clips, ruler scrubbing, fade indicators, horizontal/vertical scrolling, zoom controls, and drag-and-drop audio import (`.wav`, `.mp3`, `.ogg`, `.flac`)
-  - Synchronized track headers with `M` / `S` / `R` controls, volume faders, and live level meters
-  - Undo / Redo snapshot history
-  - Collapsible bottom dock (`Shift+Tab`) for Mixer & Piano Roll
+- **Ableton-Style Arrangement & Clip Editing (`src/components/`)**
+  - Direct clip dragging across time and tracks (`Alt` to temporarily bypass snap, `Ctrl+Drag` to duplicate on the fly)
+  - Non-destructive left & right edge trimming with anchored waveform slicing
+  - On-clip Fade-In & Fade-Out handles + fine duration sliders in the Sound Settings inspector
+  - Split at playhead (`Ctrl+E`) or interactive Blade/Split tool (`B`) with live cut preview
+  - Draggable ruler loop brace (resize left/right edges or slide the entire loop range)
+  - Right-click clip & timeline context menu
+  - Undo / Redo snapshot history (`Ctrl+Z` / `Ctrl+Shift+Z`)
 
 ---
 
-## Keyboard Shortcuts
+## Keyboard Shortcuts (Ableton Live Workflow)
 
 | Shortcut | Action |
 | :--- | :--- |
 | `Space` | Play / Pause |
 | `Home` | Rewind to start / loop start |
-| `L` | Toggle Loop |
-| `Ctrl+Z` / `Cmd+Z` | Undo |
-| `Ctrl+Shift+Z` / `Ctrl+Y` | Redo |
+| `Ctrl+E` | Split selected clip at playhead |
+| `Ctrl+D` | Duplicate selected clip |
+| `Ctrl+Drag` | Duplicate clip while dragging |
+| `Alt+Drag` | Temporarily bypass grid snap |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / Cut / Paste clip at playhead |
+| `0` | Deactivate / Activate selected clip |
+| `R` | Reverse selected clip |
+| `Ctrl+L` | Loop selected clip |
+| `L` | Toggle Loop on / off |
+| `Ctrl+1` / `Ctrl+2` | Narrow / Widen grid subdivision |
+| `Ctrl+4` | Toggle Snap to Grid |
+| `B` | Toggle Split / Select tool |
+| `Ctrl+T` / `Ctrl+Shift+T` | Insert Audio Track / Insert MIDI Track |
+| `Ctrl+B` | Toggle Left Browser / Inspector Panel |
 | `Shift+Tab` | Toggle Bottom Dock (Mixer / Piano Roll) |
+| `+` / `-` or `Ctrl+Wheel` | Zoom timeline horizontally |
+| `Ctrl+Shift+M` | Insert Empty MIDI Clip & open Piano Roll |
+| `Ctrl+U` | Quantize selected MIDI clip to grid |
+| `M` | Toggle Computer MIDI Keyboard (QWERTY `A–K`) |
+| `Z` / `X` | Computer MIDI Keyboard Octave Down / Up |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `Delete` / `Backspace` | Delete selected clip |
-| `Ctrl+Wheel` | Zoom timeline horizontally |
 
 ---
 
@@ -104,9 +122,9 @@ Pop_DAW_Web/
 ## Roadmap
 
 - [x] **Phase 1 — Foundation, Audio Engine Core & Shell UI:** Svelte 5 + Vite scaffold, native Web Audio engine, transport, metronome, starter demo, canvas timeline, basic inspector.
-- [ ] **Phase 2 — Audio Clips, Timeline Editing & Inspector:** Direct clip drag/move across tracks, left/right non-destructive trim handles, blade split, duplicate/copy/paste, draggable loop bar, pitch shift, and normalize.
-- [ ] **Phase 3 — Mixer Console & Built-in FX Rack:** Full vertical mixer console + per-track Web Audio FX chain (3-Band EQ, Tempo-Synced Stereo Delay, Convolution Reverb, Compressor, Filter, Warm Overdrive).
-- [ ] **Phase 4 — Built-in Instruments, MIDI Piano Roll & Beat Maker:** Polyphonic Synth, Electric Keys, 808/909 Drum Machine, Pluck Bass, interactive Canvas Piano Roll, 16/32-step Beat Maker, QWERTY & Web MIDI input.
+- [x] **Phase 2 — Audio Clips, Timeline Editing & Inspector:** Ableton-style workflow — direct clip drag/move across tracks, `Ctrl+Drag` duplicate, left/right non-destructive trim, on-clip fade handles, blade/playhead split (`Ctrl+E`), copy/cut/paste, deactivate (`0`), reverse (`R`), draggable loop brace (`Ctrl+L`), pitch/detune, and normalize.
+- [x] **Phase 3 — Mixer Console & Built-in FX Rack:** Full vertical mixer console with custom faders, rotary pan knobs, live meters, Master strip, and per-track Web Audio FX chain (3-Band EQ, Tempo-Synced Stereo Delay, Convolution Reverb, Compressor, Filter, Warm Overdrive) + 100% custom-designed precision UI controls (`NumberField`, `CustomSelect`, `RotaryKnob`).
+- [x] **Phase 4 — Built-in Instruments, MIDI Piano Roll & Beat Maker:** Native Web Audio instruments (*Pop Poly Synth*, *Electric Keys*, *808/909 Drum Machine*, *Pluck/Analog Bass*) with presets & ADSR/filter knobs, interactive Canvas MIDI Piano Roll (`Ctrl+Shift+M`, `Ctrl+U` quantize, velocity, note drag/resize), 16-step Drum Beat Maker, QWERTY Musical Typing (`M`, `A–K`, `Z/X`), and Web MIDI API hardware controller support.
 - [ ] **Phase 5 — BandLab-Style Sample Packs & Live Recording:** Curated offline-ready sample packs (Lo-Fi, Trap 808, House, Indie Pop) with click-to-preview & auto-BPM sync, plus microphone & live MIDI recording.
 - [ ] **Phase 6 — Persistence, Export & Polish:** IndexedDB multi-project storage, portable `.popdaw` bundle import/export, and offline 16/24-bit WAV mixdown & stem export.
 

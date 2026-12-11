@@ -1,6 +1,9 @@
 <script lang="ts">
   import { project } from '../state/project.svelte';
   import Icons from './Icons.svelte';
+  import NumberField from './ui/NumberField.svelte';
+  import FxRack from './FxRack.svelte';
+  import InstrumentPanel from './InstrumentPanel.svelte';
 
   let fileInputEl = $state<HTMLInputElement | null>(null);
 
@@ -87,7 +90,16 @@
           </div>
 
           <section class="group">
-            <div class="group-label">Audio</div>
+            <div class="group-header">
+              <div class="group-label">Audio</div>
+              <button
+                class="mini-action"
+                onclick={() => project.normalizeClip(clip.id)}
+                title="Normalize clip peak to -0.3 dBFS"
+              >
+                Normalize
+              </button>
+            </div>
             <div class="slider-row">
               <span class="row-icon"><Icons name="headphones" size={15} /></span>
               <input
@@ -105,6 +117,41 @@
           </section>
 
           <section class="group">
+            <div class="group-header">
+              <div class="group-label">Pitch & Detune</div>
+              {#if clip.pitchSemitones !== 0 || clip.detuneCents !== 0}
+                <button
+                  class="mini-action"
+                  onclick={() =>
+                    project.updateSelectedClip({ pitchSemitones: 0, detuneCents: 0 })}
+                >
+                  Reset
+                </button>
+              {/if}
+            </div>
+            <div class="unit-pair">
+              <NumberField
+                value={clip.pitchSemitones}
+                min={-24}
+                max={24}
+                step={1}
+                unit="st"
+                title="Transpose (semitones)"
+                onchange={(v) => project.updateSelectedClip({ pitchSemitones: v })}
+              />
+              <NumberField
+                value={clip.detuneCents}
+                min={-50}
+                max={50}
+                step={1}
+                unit="ct"
+                title="Fine Detune (cents)"
+                onchange={(v) => project.updateSelectedClip({ detuneCents: v })}
+              />
+            </div>
+          </section>
+
+          <section class="group">
             <div class="group-label">Speed</div>
             <div class="pill-row">
               {#each speedPresets as spd}
@@ -116,6 +163,20 @@
                   {spd.toFixed(1)}x
                 </button>
               {/each}
+            </div>
+            <div class="custom-speed-row">
+              <span class="sub-label">Custom</span>
+              <NumberField
+                value={clip.speed}
+                min={0.25}
+                max={4}
+                step={0.05}
+                decimals={2}
+                unit="x"
+                compact
+                title="Custom Speed Multiplier"
+                onchange={(v) => project.updateSelectedClip({ speed: v })}
+              />
             </div>
           </section>
 
@@ -129,49 +190,122 @@
           </section>
 
           <section class="group">
-            <div class="group-label">Effects</div>
-            <div class="toggle-card">
-              <div class="toggle-left">
-                <Icons name="fadeIn" size={15} />
-                <span>Fade In</span>
-              </div>
+            <div class="group-label">Clip Actions</div>
+            <div class="action-pill-row">
               <button
-                class="switch"
-                class:on={clip.fadeIn > 0}
-                onclick={() =>
-                  project.updateSelectedClip({ fadeIn: clip.fadeIn > 0 ? 0 : 0.35 })}
-                aria-label="Toggle Fade In"
+                class="mini-pill"
+                onclick={() => project.splitSelectedClipAtPlayhead()}
+                title="Split at Playhead (Ctrl+E)"
               >
-                <span class="knob"></span>
+                Split
+              </button>
+              <button
+                class="mini-pill"
+                onclick={() => project.duplicateClip(clip.id)}
+                title="Duplicate Clip (Ctrl+D)"
+              >
+                Duplicate
+              </button>
+              <button
+                class="mini-pill"
+                onclick={() => project.loopSelectedClip()}
+                title="Loop Selection (Ctrl+L)"
+              >
+                Loop
               </button>
             </div>
+          </section>
 
-            <div class="toggle-card">
-              <div class="toggle-left">
-                <Icons name="fadeOut" size={15} />
-                <span>Fade Out</span>
+          <section class="group">
+            <div class="group-label">Fades & State</div>
+            <div class="toggle-stack">
+              <div class="toggle-card">
+                <div class="toggle-left">
+                  <Icons name="fadeIn" size={15} />
+                  <span>Fade In</span>
+                </div>
+                <button
+                  class="switch"
+                  class:on={clip.fadeIn > 0}
+                  onclick={() =>
+                    project.setClipFadeIn(clip.id, clip.fadeIn > 0 ? 0 : 0.35)}
+                  aria-label="Toggle Fade In"
+                >
+                  <span class="knob"></span>
+                </button>
               </div>
-              <button
-                class="switch"
-                class:on={clip.fadeOut > 0}
-                onclick={() =>
-                  project.updateSelectedClip({ fadeOut: clip.fadeOut > 0 ? 0 : 0.35 })}
-                aria-label="Toggle Fade Out"
-              >
-                <span class="knob"></span>
-              </button>
+              {#if clip.fadeIn > 0}
+                <div class="sub-slider">
+                  <input
+                    type="range"
+                    min="0.02"
+                    max={Math.max(0.1, clip.duration * 0.5)}
+                    step="0.02"
+                    value={clip.fadeIn}
+                    oninput={(e) =>
+                      project.setClipFadeIn(clip.id, Number((e.target as HTMLInputElement).value))}
+                  />
+                  <span class="val mono">{clip.fadeIn.toFixed(2)}s</span>
+                </div>
+              {/if}
+            </div>
+
+            <div class="toggle-stack">
+              <div class="toggle-card">
+                <div class="toggle-left">
+                  <Icons name="fadeOut" size={15} />
+                  <span>Fade Out</span>
+                </div>
+                <button
+                  class="switch"
+                  class:on={clip.fadeOut > 0}
+                  onclick={() =>
+                    project.setClipFadeOut(clip.id, clip.fadeOut > 0 ? 0 : 0.35)}
+                  aria-label="Toggle Fade Out"
+                >
+                  <span class="knob"></span>
+                </button>
+              </div>
+              {#if clip.fadeOut > 0}
+                <div class="sub-slider">
+                  <input
+                    type="range"
+                    min="0.02"
+                    max={Math.max(0.1, clip.duration * 0.5)}
+                    step="0.02"
+                    value={clip.fadeOut}
+                    oninput={(e) =>
+                      project.setClipFadeOut(clip.id, Number((e.target as HTMLInputElement).value))}
+                  />
+                  <span class="val mono">{clip.fadeOut.toFixed(2)}s</span>
+                </div>
+              {/if}
             </div>
 
             <div class="toggle-card">
               <div class="toggle-left">
                 <Icons name="reverse" size={15} />
-                <span>Reverse</span>
+                <span>Reverse <span class="hint-key">R</span></span>
               </div>
               <button
                 class="switch"
                 class:on={clip.reversed}
-                onclick={() => project.updateSelectedClip({ reversed: !clip.reversed })}
+                onclick={() => project.toggleClipReverse(clip.id)}
                 aria-label="Toggle Reverse"
+              >
+                <span class="knob"></span>
+              </button>
+            </div>
+
+            <div class="toggle-card">
+              <div class="toggle-left">
+                <span>Active <span class="hint-key">0</span></span>
+              </div>
+              <button
+                class="switch"
+                class:on={!clip.disabled}
+                onclick={() => project.toggleClipDisabled(clip.id)}
+                aria-label="Toggle Clip Active"
               >
                 <span class="knob"></span>
               </button>
@@ -237,21 +371,33 @@
         <section class="group">
           <div class="group-label">Quick Create</div>
           <div class="pill-grid">
-            <button class="launch-pill blue" onclick={() => project.addTrack('instrument', 'Poly Synth')}>
+            <button
+              class="launch-pill blue"
+              onclick={() => project.addTrack('instrument', 'Poly Synth', 'polySynth')}
+            >
               <Icons name="piano" size={16} />
               <span>Poly Synth</span>
             </button>
-            <button class="launch-pill red" onclick={() => project.addTrack('drums', 'Drum Machine')}>
+            <button
+              class="launch-pill red"
+              onclick={() => project.addTrack('drums', 'Drum Machine', 'drumMachine')}
+            >
               <Icons name="sparkles" size={16} />
               <span>Drum Kit</span>
             </button>
-            <button class="launch-pill amber" onclick={() => project.addTrack('instrument', 'Electric Keys')}>
+            <button
+              class="launch-pill amber"
+              onclick={() => project.addTrack('instrument', 'Electric Keys', 'electricKeys')}
+            >
               <Icons name="piano" size={16} />
               <span>Keys</span>
             </button>
-            <button class="launch-pill green" onclick={() => project.addTrack('audio', 'Audio / Mic')}>
+            <button
+              class="launch-pill green"
+              onclick={() => project.addTrack('instrument', 'Pluck Bass', 'pluckBass')}
+            >
               <Icons name="headphones" size={16} />
-              <span>Audio</span>
+              <span>Bass</span>
             </button>
           </div>
         </section>
@@ -281,29 +427,13 @@
           </button>
         </div>
 
-      <!-- 4. BUILT-IN INSTRUMENTS (Phase 4 Preview) -->
+      <!-- 4. BUILT-IN INSTRUMENTS (Phase 4) -->
       {:else if project.sidebarTab === 'instruments'}
-        <div class="phase-card">
-          <div class="phase-tag">Phase 4</div>
-          <h3>Built-in Web Instruments</h3>
-          <p>
-            Polyphonic Synth, Electric Keys, 808/909 Drum Machine, and Pluck Bass — playable with QWERTY & Web MIDI.
-          </p>
-          <button class="secondary-btn" onclick={() => project.addTrack('instrument', 'Poly Synth')}>
-            <Icons name="plus" size={14} />
-            <span>Add Instrument Track</span>
-          </button>
-        </div>
+        <InstrumentPanel />
 
-      <!-- 5. TRACK FX (Phase 3 Preview) -->
+      <!-- 5. TRACK FX RACK (Phase 3) -->
       {:else if project.sidebarTab === 'fx'}
-        <div class="phase-card">
-          <div class="phase-tag">Phase 3</div>
-          <h3>Per-Track FX Rack</h3>
-          <p>
-            Insert 3-Band EQ, Tempo-Synced Stereo Delay, Convolution Reverb, Compressor, and Warm Overdrive per track.
-          </p>
-        </div>
+        <FxRack />
 
       <!-- 6. STUDIO SETTINGS -->
       {:else if project.sidebarTab === 'settings'}
@@ -465,6 +595,89 @@
     font-size: 12px;
     font-weight: 500;
     color: var(--text-secondary);
+  }
+
+  .group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .mini-action {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--accent-blue);
+    padding: 2px 6px;
+    border-radius: var(--radius-xs);
+  }
+
+  .mini-action:hover {
+    background: var(--accent-blue-soft);
+  }
+
+  .unit-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .custom-speed-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .sub-label {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .action-pill-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .mini-pill {
+    height: 30px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  }
+
+  .mini-pill:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+    border-color: var(--border-default);
+  }
+
+  .toggle-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .sub-slider {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px 2px 6px;
+  }
+
+  .sub-slider input[type='range'] {
+    flex: 1;
+  }
+
+  .hint-key {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+    margin-left: 4px;
   }
 
   .slider-row {

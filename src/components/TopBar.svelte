@@ -1,6 +1,7 @@
 <script lang="ts">
   import { project } from '../state/project.svelte';
   import Icons from './Icons.svelte';
+  import NumberField from './ui/NumberField.svelte';
 
   let editingName = $state(false);
   let draftName = $state('');
@@ -29,13 +30,6 @@
       project.name = draftName.trim();
     }
     editingName = false;
-  }
-
-  function handleBpmChange(e: Event) {
-    const val = Number((e.target as HTMLInputElement).value);
-    if (!Number.isNaN(val)) {
-      project.setBpm(val);
-    }
   }
 </script>
 
@@ -138,17 +132,18 @@
     </div>
 
     <div class="tempo-group">
-      <label class="pill-field" title="Tempo (BPM)">
-        <input
-          class="bpm-input mono"
-          type="number"
-          min="30"
-          max="300"
+      <div class="bpm-wrap">
+        <NumberField
           value={project.bpm}
-          onchange={handleBpmChange}
+          min={30}
+          max={300}
+          step={1}
+          unit="BPM"
+          compact
+          title="Tempo (Drag vertically, use steppers, or double-click)"
+          onchange={(v) => project.setBpm(v)}
         />
-        <span class="unit">BPM</span>
-      </label>
+      </div>
 
       <button
         class="pill-btn mono"
@@ -185,7 +180,7 @@
         class="tool-btn"
         class:selected={project.activeTool === 'split'}
         onclick={() => (project.activeTool = 'split')}
-        title="Split Tool (Phase 2)"
+        title="Split Tool (B / Ctrl+E)"
       >
         <Icons name="split" size={14} />
       </button>
@@ -409,41 +404,13 @@
     gap: 6px;
   }
 
-  .pill-field {
-    display: inline-flex;
-    align-items: center;
-    background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-    padding: 0 8px 0 4px;
-    height: 30px;
-    gap: 3px;
+  .bpm-wrap {
+    width: 90px;
+    display: flex;
   }
 
-  .bpm-input {
-    width: 44px;
-    border: none;
-    background: transparent;
-    text-align: right;
-    font-size: 12px;
-    font-weight: 600;
-    padding: 0 2px;
-  }
-
-  .bpm-input:focus {
-    background: transparent;
-    border: none;
-  }
-
-  .bpm-input::-webkit-inner-spin-button,
-  .bpm-input::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-  }
-
-  .unit {
-    font-size: 10px;
-    color: var(--text-muted);
-    font-weight: 600;
+  .bpm-wrap :global(.num-field) {
+    width: 100%;
   }
 
   .pill-btn {

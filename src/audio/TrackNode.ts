@@ -1,9 +1,11 @@
-import { dbToGain } from './types';
+import { EffectRack } from './fx/EffectRack';
+import { dbToGain, type TrackEffect } from './types';
 
 export class TrackNode {
   readonly id: string;
   private ctx: AudioContext;
   readonly input: GainNode;
+  private effectRack: EffectRack;
   private volumeGain: GainNode;
   private panner: StereoPannerNode;
   private muteGain: GainNode;
@@ -16,6 +18,7 @@ export class TrackNode {
     this.ctx = ctx;
 
     this.input = ctx.createGain();
+    this.effectRack = new EffectRack(ctx);
     this.volumeGain = ctx.createGain();
     this.panner = ctx.createStereoPanner();
     this.muteGain = ctx.createGain();
@@ -23,11 +26,16 @@ export class TrackNode {
     this.analyser.fftSize = 256;
     this.meterData = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
 
-    this.input.connect(this.volumeGain);
+    this.input.connect(this.effectRack.input);
+    this.effectRack.output.connect(this.volumeGain);
     this.volumeGain.connect(this.panner);
     this.panner.connect(this.muteGain);
     this.muteGain.connect(this.analyser);
     this.analyser.connect(destination);
+  }
+
+  syncEffects(effects: TrackEffect[], bpm: number): void {
+    this.effectRack.sync(effects, bpm);
   }
 
   setVolumeDb(db: number): void {
@@ -63,6 +71,7 @@ export class TrackNode {
 
   dispose(): void {
     this.input.disconnect();
+    this.effectRack.dispose();
     this.volumeGain.disconnect();
     this.panner.disconnect();
     this.muteGain.disconnect();
