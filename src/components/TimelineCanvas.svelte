@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { project } from '../state/project.svelte';
+  import { collab } from '../state/collab.svelte';
+  import { boostAccent } from '../utils/color';
   import {
     getTrackAutomatableParams,
     type AudioClip,
@@ -11,14 +13,35 @@
   import Icons from './Icons.svelte';
 
   const RULER_HEIGHT = 30;
-  const ROW_HEIGHT = 68;
-  const CLIP_PAD_Y = 12;
+  const CLIP_PAD_Y = 10;
   const EDGE_HIT_PX = 8;
   const FADE_HANDLE_R = 6;
+
+  function clipPadFor(rowH: number): number {
+    return Math.min(CLIP_PAD_Y, Math.max(4, Math.floor(rowH * 0.14)));
+  }
+
+  let snapMenuOpen = $state(false);
+  const SNAP_PRESETS: { label: string; value: number | null }[] = [
+    { label: 'Off', value: null },
+    { label: '1/16', value: 0.25 },
+    { label: '1/8', value: 0.5 },
+    { label: '1/4', value: 1 },
+    { label: '1/2', value: 2 },
+    { label: 'Bar', value: 4 },
+    { label: '2 Bars', value: 8 },
+  ];
 
   type DragMode =
     | null
     | { type: 'scrub' }
+    | {
+        type: 'pan';
+        startX: number;
+        startY: number;
+        startScrollLeft: number;
+        startScrollTop: number;
+      }
     | {
         type: 'moveClip';
         clipId: string;
@@ -226,6 +249,8 @@
       for (const entry of entries) {
         width = Math.max(120, Math.floor(entry.contentRect.width));
         height = Math.max(40, Math.floor(entry.contentRect.height));
+        project.timelineViewportWidth = width;
+        project.timelineViewportHeight = height;
       }
     });
     ro.observe(containerEl);
@@ -233,6 +258,7 @@
     const closeMenu = () => {
       if (contextMenu) contextMenu = null;
       if (renamingClip) renamingClip = null;
+      if (snapMenuOpen) snapMenuOpen = false;
     };
     window.addEventListener('pointerdown', closeMenu);
     return () => {
@@ -301,19 +327,20 @@
     ctx.clip();
 
     tracks.forEach((track, i) => {
-      const y = RULER_HEIGHT + i * ROW_HEIGHT - sTop;
-      if (y + ROW_HEIGHT < RULER_HEIGHT || y > height) return;
+      const rowH = project.getTrackHeight(track);
+      const y = RULER_HEIGHT + project.getTrackTop(i) - sTop;
+      if (y + rowH < RULER_HEIGHT || y > height) return;
 
       if (track.id === selectedTrackId) {
         ctx.fillStyle = isLight ? 'rgba(20, 20, 22, 0.03)' : 'rgba(255, 255, 255, 0.025)';
-        ctx.fillRect(0, y, width, ROW_HEIGHT);
+        ctx.fillRect(0, y, width, rowH);
       }
 
       ctx.strokeStyle = isLight ? 'rgba(20, 20, 22, 0.06)' : 'rgba(255, 255, 255, 0.05)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(0, y + ROW_HEIGHT + 0.5);
-      ctx.lineTo(width, y + ROW_HEIGHT + 0.5);
+      ctx.moveTo(0, y + rowH + 0.5);
+      ctx.lineTo(width, y + rowH + 0.5);
       ctx.stroke();
     });
 
@@ -361,17 +388,20 @@
 
     // 4. Group Bus lane tint + Audio & MIDI Clips
     tracks.forEach((track, i) => {
-      const laneY = RULER_HEIGHT + i * ROW_HEIGHT - sTop;
-      if (laneY + ROW_HEIGHT < RULER_HEIGHT || laneY > height) return;
+      const accent = boostAccent(track.color);
+      const rowH = project.getTrackHeight(track);
+      const padY = clipPadFor(rowH);
+      const laneY = RULER_HEIGHT + project.getTrackTop(i) - sTop;
+      if (laneY + rowH < RULER_HEIGHT || laneY > height) return;
 
       if (track.type === 'group') {
         ctx.fillStyle = hexToRgba(track.color, 0.045);
-        ctx.fillRect(0, laneY, width, ROW_HEIGHT);
+        ctx.fillRect(0, laneY, width, rowH);
         ctx.strokeStyle = hexToRgba(track.color, 0.16);
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(0, laneY + ROW_HEIGHT / 2 + 0.5);
-        ctx.lineTo(width, laneY + ROW_HEIGHT / 2 + 0.5);
+        ctx.moveTo(0, laneY + rowH / 2 + 0.5);
+        ctx.lineTo(width, laneY + rowH / 2 + 0.5);
         ctx.stroke();
       }
 
@@ -380,8 +410,8 @@
         const cw = Math.max(14, clip.duration * pps);
         if (cx + cw < 0 || cx > width) continue;
 
-        const baseCy = laneY + CLIP_PAD_Y;
-        const baseCh = ROW_HEIGHT - CLIP_PAD_Y * 2;
+        const baseCy = laneY + padY;
+        const baseCh = rowH - padY * 2;
         const isSelected = selAudioSet.has(clip.id);
         const isDisabled = clip.disabled;
         const rawT = hoverProgress.get(clip.id) ?? 0;
@@ -399,7 +429,7 @@
         const primaryW = isExtended ? Math.min(cw, Math.max(14, singleCycleDur * pps)) : cw;
 
         // Clean flat clip fill (minimalist TE style)
-        const clipInkDark = isLightHex(track.color);
+        const clipInkDark = isLightHex(accent);
         const clipFg = clipInkDark ? '#141416' : '#ffffff';
         const clipFgMuted = clipInkDark ? 'rgba(20, 20, 22, 0.52)' : 'rgba(255, 255, 255, 0.55)';
         const clipBadgeBg = clipInkDark ? 'rgba(20, 20, 22, 0.12)' : 'rgba(255, 255, 255, 0.24)';
@@ -411,8 +441,8 @@
             ? 'rgba(20, 20, 22, 0.14)'
             : 'rgba(255, 255, 255, 0.1)'
           : isExtended
-            ? hexToRgba(track.color, 0.25)
-            : track.color;
+            ? hexToRgba(accent, 0.28)
+            : accent;
         ctx.fill();
 
         ctx.save();
@@ -422,7 +452,7 @@
         // Solid primary cycle bar when extended/looped
         if (!isDisabled && isExtended) {
           drawRoundedRect(ctx, cx, cy, primaryW, ch, 6);
-          ctx.fillStyle = track.color;
+          ctx.fillStyle = accent;
           ctx.fill();
         }
 
@@ -559,7 +589,7 @@
           }
 
           ctx.fillStyle = isDisabled ? clipFgMuted : clipFg;
-          ctx.font = '600 11.5px "Space Grotesk", sans-serif';
+          ctx.font = '600 11.5px "Plus Jakarta Sans", sans-serif';
           ctx.textBaseline = 'middle';
           ctx.fillText(
             titleText,
@@ -571,7 +601,7 @@
 
           if (isExtended && cw - primaryW > 46) {
             const cycles = Math.round((clip.duration / singleCycleDur) * 10) / 10;
-            ctx.fillStyle = isDisabled ? clipFgMuted : track.color;
+            ctx.fillStyle = isDisabled ? clipFgMuted : accent;
             ctx.font = '600 10px "IBM Plex Mono", monospace';
             ctx.textBaseline = 'middle';
             ctx.fillText(`↻ ${cycles}x`, cx + cw - 44, cy + ch / 2);
@@ -589,6 +619,26 @@
           ctx.strokeStyle = isLight ? '#141416' : '#ffffff';
           ctx.lineWidth = 2;
           ctx.stroke();
+        }
+
+        // Highlight clip currently selected/edited by a remote collaborator
+        const editorPeer = collab.peers.find((p) => p.activeClipId === clip.id);
+        if (editorPeer) {
+          ctx.save();
+          drawRoundedRect(ctx, cx, cy, cw, ch, 6);
+          ctx.strokeStyle = editorPeer.color;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          ctx.font = '700 9.5px "Plus Jakarta Sans", sans-serif';
+          const ptw = ctx.measureText(editorPeer.name).width + 10;
+          drawRoundedRect(ctx, cx + cw - ptw - 2, cy - 15, ptw, 14, 4);
+          ctx.fillStyle = editorPeer.color;
+          ctx.fill();
+          ctx.fillStyle = isLightHex(editorPeer.color) ? '#141416' : '#ffffff';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(editorPeer.name, cx + cw - ptw + 3, cy - 8);
+          ctx.textBaseline = 'alphabetic';
+          ctx.restore();
         }
 
         // Tactile Ableton-style Fade-In & Fade-Out corner markers
@@ -626,8 +676,8 @@
         const cw = Math.max(18, mClip.duration * pps);
         if (cx + cw < 0 || cx > width) continue;
 
-        const baseCy = laneY + CLIP_PAD_Y;
-        const baseCh = ROW_HEIGHT - CLIP_PAD_Y * 2;
+        const baseCy = laneY + padY;
+        const baseCh = rowH - padY * 2;
         const isSelected = selMidiSet.has(mClip.id);
         const isDisabled = mClip.disabled;
         const rawT = hoverProgress.get(mClip.id) ?? 0;
@@ -643,7 +693,7 @@
         const isExtended = numCycles > 1;
         const primaryW = isExtended ? Math.min(cw, Math.max(18, cycleSec * pps)) : cw;
 
-        const mClipInkDark = isLightHex(track.color);
+        const mClipInkDark = isLightHex(accent);
         const mClipFg = mClipInkDark ? '#141416' : '#ffffff';
         const mClipFgMuted = mClipInkDark ? 'rgba(20, 20, 22, 0.52)' : 'rgba(255, 255, 255, 0.55)';
         const mClipBadgeBg = mClipInkDark ? 'rgba(20, 20, 22, 0.12)' : 'rgba(255, 255, 255, 0.24)';
@@ -656,8 +706,8 @@
             ? 'rgba(20, 20, 22, 0.14)'
             : 'rgba(255, 255, 255, 0.1)'
           : isExtended
-            ? hexToRgba(track.color, 0.25)
-            : track.color;
+            ? hexToRgba(accent, 0.28)
+            : accent;
         ctx.fill();
 
         ctx.save();
@@ -666,7 +716,7 @@
 
         if (!isDisabled && isExtended) {
           drawRoundedRect(ctx, cx, cy, primaryW, ch, 6);
-          ctx.fillStyle = track.color;
+          ctx.fillStyle = accent;
           ctx.fill();
         }
 
@@ -750,7 +800,7 @@
           }
 
           ctx.fillStyle = isDisabled ? mClipFgMuted : mClipFg;
-          ctx.font = '600 11.5px "Space Grotesk", sans-serif';
+          ctx.font = '600 11.5px "Plus Jakarta Sans", sans-serif';
           ctx.textBaseline = 'middle';
           ctx.fillText(
             label,
@@ -767,7 +817,7 @@
             ctx.fillStyle = isDisabled
               ? mClipFgMuted
               : isExtended
-                ? track.color
+                ? accent
                 : mClipMetaFg;
             ctx.font = '600 10px "IBM Plex Mono", monospace';
             ctx.textBaseline = 'middle';
@@ -787,18 +837,40 @@
           ctx.lineWidth = 2;
           ctx.stroke();
         }
+
+        // Highlight clip currently selected/edited by a remote collaborator
+        // Fade corner handles are audio-only; skip here
+        const editorPeer = collab.peers.find((p) => p.activeClipId === mClip.id);
+        if (editorPeer) {
+          ctx.save();
+          drawRoundedRect(ctx, cx, cy, cw, ch, 6);
+          ctx.strokeStyle = editorPeer.color;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          ctx.font = '700 9.5px "Plus Jakarta Sans", sans-serif';
+          const ptw = ctx.measureText(editorPeer.name).width + 10;
+          drawRoundedRect(ctx, cx + cw - ptw - 2, cy - 15, ptw, 14, 4);
+          ctx.fillStyle = editorPeer.color;
+          ctx.fill();
+          ctx.fillStyle = isLightHex(editorPeer.color) ? '#141416' : '#ffffff';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(editorPeer.name, cx + cw - ptw + 3, cy - 8);
+          ctx.textBaseline = 'alphabetic';
+          ctx.restore();
+        }
       }
     });
 
     // 4.5 Automation Curves Overlay (when Automation Mode is ON)
     if (isAutoMode) {
       tracks.forEach((track, i) => {
-        const laneY = RULER_HEIGHT + i * ROW_HEIGHT - sTop;
-        if (laneY + ROW_HEIGHT < RULER_HEIGHT || laneY > height) return;
+        const rowH = project.getTrackHeight(track);
+        const laneY = RULER_HEIGHT + project.getTrackTop(i) - sTop;
+        if (laneY + rowH < RULER_HEIGHT || laneY > height) return;
 
         // Soft veil over clips so automation envelopes stand out cleanly
         ctx.fillStyle = 'rgba(18, 15, 26, 0.56)';
-        ctx.fillRect(0, laneY, width, ROW_HEIGHT);
+        ctx.fillRect(0, laneY, width, rowH);
 
         const paramId = track.activeAutomationParam ?? 'volume';
         const params = getTrackAutomatableParams(track);
@@ -806,7 +878,7 @@
         const pts = track.automations?.[meta.id] ?? [];
 
         const padY = 8;
-        const innerH = ROW_HEIGHT - padY * 2;
+        const innerH = rowH - padY * 2;
         const valToY = (val: number) => {
           const norm = Math.max(0, Math.min(1, (val - meta.min) / (meta.max - meta.min || 1)));
           return laneY + padY + (1 - norm) * innerH;
@@ -829,7 +901,7 @@
           ctx.beginPath();
           const firstX = pts[0].timeSec * pps - sLeft;
           const firstY = valToY(pts[0].value);
-          ctx.moveTo(0, laneY + ROW_HEIGHT);
+          ctx.moveTo(0, laneY + rowH);
           ctx.lineTo(0, firstY);
           ctx.lineTo(firstX, firstY);
           for (const pt of pts) {
@@ -837,7 +909,7 @@
           }
           const lastPt = pts[pts.length - 1];
           ctx.lineTo(width, valToY(lastPt.value));
-          ctx.lineTo(width, laneY + ROW_HEIGHT);
+          ctx.lineTo(width, laneY + rowH);
           ctx.closePath();
           ctx.fillStyle = hexToRgba(track.color, 0.14);
           ctx.fill();
@@ -877,14 +949,17 @@
 
     // Split tool preview guide
     if (splitPreview && project.activeTool === 'split') {
-      const sy = RULER_HEIGHT + splitPreview.trackIdx * ROW_HEIGHT - sTop;
+      const spTrack = tracks[splitPreview.trackIdx];
+      const spH = project.getTrackHeight(spTrack);
+      const spPad = clipPadFor(spH);
+      const sy = RULER_HEIGHT + project.getTrackTop(splitPreview.trackIdx) - sTop;
       const sx = Math.round(splitPreview.sec * pps - sLeft) + 0.5;
       ctx.strokeStyle = '#a5c0ff';
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.moveTo(sx, sy + CLIP_PAD_Y);
-      ctx.lineTo(sx, sy + ROW_HEIGHT - CLIP_PAD_Y);
+      ctx.moveTo(sx, sy + spPad);
+      ctx.lineTo(sx, sy + spH - spPad);
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -981,6 +1056,69 @@
       drawRoundedRect(ctx, px - 5, RULER_HEIGHT - 12, 10, 10, 2);
       ctx.fill();
     }
+
+    // 7. Live Collab peer playheads (bold line + ruler name flag) & high-contrast cursors
+    const remotePeers = collab.peers;
+    if (remotePeers.length > 0) {
+      for (const peer of remotePeers) {
+        const peerPx = Math.round(peer.positionSeconds * pps - sLeft) + 0.5;
+        if (peerPx >= -24 && peerPx <= width + 24) {
+          ctx.save();
+          ctx.strokeStyle = peer.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(peerPx, 0);
+          ctx.lineTo(peerPx, height);
+          ctx.stroke();
+
+          // Ruler flag badge with peer name
+          ctx.font = '700 9.5px "Plus Jakarta Sans", sans-serif';
+          const flagLabel = peer.name.slice(0, 10).toUpperCase();
+          const flagW = ctx.measureText(flagLabel).width + 10;
+          drawRoundedRect(ctx, peerPx - 1, 2, flagW, 15, 4);
+          ctx.fillStyle = peer.color;
+          ctx.fill();
+          ctx.fillStyle = isLightHex(peer.color) ? '#141416' : '#ffffff';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(flagLabel, peerPx + 4, 9.5);
+          ctx.textBaseline = 'alphabetic';
+          ctx.restore();
+        }
+
+        if (peer.cursorX !== null && peer.cursorY !== null) {
+          const cx = peer.cursorX * pps - sLeft;
+          const cy = RULER_HEIGHT + peer.cursorY - sTop;
+          if (cx >= -20 && cx <= width + 20 && cy >= 0 && cy <= height) {
+            ctx.save();
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+            ctx.shadowBlur = 6;
+            ctx.fillStyle = peer.color;
+            ctx.strokeStyle = isLight ? '#ffffff' : '#141416';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(cx, cy + 16);
+            ctx.lineTo(cx + 5, cy + 12);
+            ctx.lineTo(cx + 12, cy + 12);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+            const tagW = ctx.measureText(peer.name).width + 12;
+            drawRoundedRect(ctx, cx + 11, cy + 11, tagW, 18, 4);
+            ctx.fillStyle = peer.color;
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = isLightHex(peer.color) ? '#141416' : '#ffffff';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(peer.name, cx + 17, cy + 20);
+            ctx.textBaseline = 'alphabetic';
+            ctx.restore();
+          }
+        }
+      }
+    }
   });
 
   function isLightHex(hex: string): boolean {
@@ -1042,14 +1180,16 @@
     zone: 'fadeIn' | 'fadeOut' | 'leftEdge' | 'rightEdge' | 'body';
   } | null {
     if (y <= RULER_HEIGHT) return null;
-    const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
+    const trackIdx = project.getTrackIndexAtY(y - RULER_HEIGHT + project.scrollTop);
     const track = project.visibleTracks[trackIdx];
     if (!track) return null;
 
     const pps = project.pixelsPerSecond;
-    const laneY = RULER_HEIGHT + trackIdx * ROW_HEIGHT - project.scrollTop;
-    const cy = laneY + CLIP_PAD_Y;
-    const ch = ROW_HEIGHT - CLIP_PAD_Y * 2;
+    const rowH = project.getTrackHeight(track);
+    const padY = clipPadFor(rowH);
+    const laneY = RULER_HEIGHT + project.getTrackTop(trackIdx) - project.scrollTop;
+    const cy = laneY + padY;
+    const ch = rowH - padY * 2;
     if (y < cy || y > cy + ch) return null;
 
     // Reverse order so top-most drawn clip wins
@@ -1089,14 +1229,16 @@
     y: number,
   ): { track: Track; clip: MidiClip; rightEdge: boolean } | null {
     if (y <= RULER_HEIGHT) return null;
-    const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
+    const trackIdx = project.getTrackIndexAtY(y - RULER_HEIGHT + project.scrollTop);
     const track = project.visibleTracks[trackIdx];
     if (!track) return null;
 
     const pps = project.pixelsPerSecond;
-    const laneY = RULER_HEIGHT + trackIdx * ROW_HEIGHT - project.scrollTop;
-    const cy = laneY + CLIP_PAD_Y;
-    const ch = ROW_HEIGHT - CLIP_PAD_Y * 2;
+    const rowH = project.getTrackHeight(track);
+    const padY = clipPadFor(rowH);
+    const laneY = RULER_HEIGHT + project.getTrackTop(trackIdx) - project.scrollTop;
+    const cy = laneY + padY;
+    const ch = rowH - padY * 2;
     if (y < cy || y > cy + ch) return null;
 
     const midiClips = track.midiClips ?? [];
@@ -1125,7 +1267,7 @@
     const audioHit = hitTestClip(x, y);
     if (audioHit) return;
 
-    const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
+    const trackIdx = project.getTrackIndexAtY(y - RULER_HEIGHT + project.scrollTop);
     const track = project.visibleTracks[trackIdx];
     if (track && (track.type === 'instrument' || track.type === 'drums')) {
       project.createMidiClip(track.id, sec, 2);
@@ -1190,7 +1332,24 @@
   }
 
   function handlePointerDown(e: PointerEvent) {
-    if (!canvasEl || e.button !== 0) return;
+    if (!canvasEl) return;
+    // Middle-click (button 1) pans the entire timeline horizontally & vertically
+    if (e.button === 1) {
+      e.preventDefault();
+      contextMenu = null;
+      const { x, y } = getPointerCoords(e);
+      dragMode = {
+        type: 'pan',
+        startX: x,
+        startY: y,
+        startScrollLeft: scrollLeft,
+        startScrollTop: project.scrollTop,
+      };
+      cursorStyle = 'grabbing';
+      canvasEl.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (e.button !== 0) return;
     contextMenu = null;
     const { x, y, sec } = getPointerCoords(e);
 
@@ -1217,7 +1376,7 @@
 
     // 1.5 Automation Mode pointer handling
     if (project.automationMode && y > RULER_HEIGHT) {
-      const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
+      const trackIdx = project.getTrackIndexAtY(y - RULER_HEIGHT + project.scrollTop);
       const track = project.visibleTracks[trackIdx];
       if (!track) return;
       project.selectTrack(track.id, 'single');
@@ -1225,9 +1384,10 @@
       const paramId = track.activeAutomationParam ?? 'volume';
       const params = getTrackAutomatableParams(track);
       const meta = params.find((p) => p.id === paramId) ?? params[0];
-      const laneY = RULER_HEIGHT + trackIdx * ROW_HEIGHT - project.scrollTop;
+      const rowH = project.getTrackHeight(track);
+      const laneY = RULER_HEIGHT + project.getTrackTop(trackIdx) - project.scrollTop;
       const padY = 8;
-      const innerH = ROW_HEIGHT - padY * 2;
+      const innerH = rowH - padY * 2;
       const valToY = (v: number) =>
         laneY + padY + (1 - Math.max(0, Math.min(1, (v - meta.min) / (meta.max - meta.min || 1)))) * innerH;
       const yToVal = (py: number) => {
@@ -1387,6 +1547,9 @@
   function handlePointerMove(e: PointerEvent) {
     if (!canvasEl) return;
     const { x, y, sec } = getPointerCoords(e);
+    if (collab.connected) {
+      collab.updateCursor(sec, y > RULER_HEIGHT ? y - RULER_HEIGHT + project.scrollTop : null);
+    }
 
     if (!dragMode) {
       // Hover cursor & split guide
@@ -1435,6 +1598,18 @@
     // Active Dragging
     const bypassSnap = e.altKey;
     switch (dragMode.type) {
+      case 'pan': {
+        cursorStyle = 'grabbing';
+        const dx = x - dragMode.startX;
+        const dy = y - dragMode.startY;
+        scrollLeft = Math.max(0, dragMode.startScrollLeft - dx);
+        const maxScrollY = Math.max(
+          0,
+          project.getTotalTracksHeight() + 120 - (height - RULER_HEIGHT),
+        );
+        project.scrollTop = Math.max(0, Math.min(maxScrollY, dragMode.startScrollTop - dy));
+        break;
+      }
       case 'scrub':
         project.seek(maybeSnap(sec, bypassSnap));
         break;
@@ -1468,9 +1643,11 @@
           const nextAudio = new Set<string>(dragMode.baseAudio);
           const nextMidi = new Set<string>(dragMode.baseMidi);
           project.visibleTracks.forEach((track, i) => {
-            const laneY = RULER_HEIGHT + i * ROW_HEIGHT - project.scrollTop;
-            const cy1 = laneY + CLIP_PAD_Y;
-            const cy2 = laneY + ROW_HEIGHT - CLIP_PAD_Y;
+            const rowH = project.getTrackHeight(track);
+            const padY = clipPadFor(rowH);
+            const laneY = RULER_HEIGHT + project.getTrackTop(i) - project.scrollTop;
+            const cy1 = laneY + padY;
+            const cy2 = laneY + rowH - padY;
             if (cy2 < ry1 || cy1 > ry2) return;
             for (const c of track.clips) {
               const cx1 = c.startTime * pps - scrollLeft;
@@ -1510,7 +1687,7 @@
             0,
             Math.min(
               project.visibleTracks.length - 1,
-              Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT),
+              project.getTrackIndexAtY(y - RULER_HEIGHT + project.scrollTop),
             ),
           );
           const targetTrack = project.visibleTracks[trackIdx];
@@ -1538,7 +1715,7 @@
             0,
             Math.min(
               project.visibleTracks.length - 1,
-              Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT),
+              project.getTrackIndexAtY(y - RULER_HEIGHT + project.scrollTop),
             ),
           );
           const targetTrack = project.visibleTracks[trackIdx];
@@ -1580,9 +1757,10 @@
         if (!track) break;
         const params = getTrackAutomatableParams(track);
         const meta = params.find((p) => p.id === dragMode!.paramId) ?? params[0];
-        const laneY = RULER_HEIGHT + dragMode.trackIdx * ROW_HEIGHT - project.scrollTop;
+        const rowH = project.getTrackHeight(track);
+        const laneY = RULER_HEIGHT + project.getTrackTop(dragMode.trackIdx) - project.scrollTop;
         const padY = 8;
-        const innerH = ROW_HEIGHT - padY * 2;
+        const innerH = rowH - padY * 2;
         const norm = Math.max(0, Math.min(1, 1 - (y - (laneY + padY)) / innerH));
         const val = meta.min + norm * (meta.max - meta.min);
         const tSec = maybeSnap(sec, bypassSnap);
@@ -1605,7 +1783,7 @@
             project.selectedMidiClipIds = [];
             project.selectedMidiClipId = null;
           }
-          const trackIdx = Math.floor((dragMode.startY - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
+          const trackIdx = project.getTrackIndexAtY(dragMode.startY - RULER_HEIGHT + project.scrollTop);
           const track = project.visibleTracks[trackIdx];
           if (track) project.selectedTrackId = track.id;
           project.seek(dragMode.startSec);
@@ -1629,15 +1807,16 @@
 
     // Right-clicking an automation breakpoint deletes it
     if (project.automationMode && y > RULER_HEIGHT) {
-      const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
+      const trackIdx = project.getTrackIndexAtY(y - RULER_HEIGHT + project.scrollTop);
       const track = project.visibleTracks[trackIdx];
       if (track) {
         const paramId = track.activeAutomationParam ?? 'volume';
         const params = getTrackAutomatableParams(track);
         const meta = params.find((p) => p.id === paramId) ?? params[0];
-        const laneY = RULER_HEIGHT + trackIdx * ROW_HEIGHT - project.scrollTop;
+        const rowH = project.getTrackHeight(track);
+        const laneY = RULER_HEIGHT + project.getTrackTop(trackIdx) - project.scrollTop;
         const padY = 8;
-        const innerH = ROW_HEIGHT - padY * 2;
+        const innerH = rowH - padY * 2;
         const pts = track.automations?.[meta.id] ?? [];
         const hitPt = pts.find((pt) => {
           const px = pt.timeSec * project.pixelsPerSecond - scrollLeft;
@@ -1674,7 +1853,7 @@
       0,
       Math.min(
         project.visibleTracks.length - 1,
-        Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT),
+        project.getTrackIndexAtY(y - RULER_HEIGHT + project.scrollTop),
       ),
     );
     const clickedTrack = project.visibleTracks[trackIdx] ?? null;
@@ -1697,13 +1876,24 @@
       return;
     }
 
+    if (e.altKey) {
+      e.preventDefault();
+      const deltaPx = e.deltaY < 0 ? 12 : -12;
+      const avg =
+        project.visibleTracks.length > 0
+          ? project.getTotalTracksHeight() / project.visibleTracks.length
+          : 68;
+      project.setAllTracksHeight(avg + deltaPx);
+      return;
+    }
+
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
       const delta = e.shiftKey ? e.deltaY : e.deltaX;
       scrollLeft = Math.max(0, scrollLeft + delta);
     } else {
       const maxScrollY = Math.max(
         0,
-        project.visibleTracks.length * ROW_HEIGHT - (height - RULER_HEIGHT),
+        project.getTotalTracksHeight() + 120 - (height - RULER_HEIGHT),
       );
       project.scrollTop = Math.max(0, Math.min(maxScrollY, project.scrollTop + e.deltaY));
     }
@@ -1731,7 +1921,7 @@
       0,
       Math.min(
         project.visibleTracks.length - 1,
-        Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT),
+        project.getTrackIndexAtY(y - RULER_HEIGHT + project.scrollTop),
       ),
     );
     const targetTrack = project.visibleTracks[trackIndex];
@@ -1760,10 +1950,14 @@
     onpointerdown={handlePointerDown}
     onpointermove={handlePointerMove}
     onpointerup={handlePointerUp}
+    onauxclick={(e) => {
+      if (e.button === 1) e.preventDefault();
+    }}
     onpointerleave={() => {
       hoverSplit = null;
       hoverClipId = null;
       hoverMidiClipId = null;
+      if (collab.connected) collab.updateCursor(null, null);
     }}
     ondblclick={handleDblClick}
     oncontextmenu={handleContextMenu}
@@ -1789,13 +1983,40 @@
 
   <!-- Floating Grid + Zoom controls -->
   <div class="floating-bar">
-    <button
-      class="grid-pill mono"
-      onclick={() => project.narrowGrid()}
-      title="Grid Division (Ctrl+1 Narrow / Ctrl+2 Widen / Ctrl+4 Toggle)"
-    >
-      {project.snapEnabled ? project.gridLabel : 'Off'}
-    </button>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="snap-wrap" onpointerdown={(e) => e.stopPropagation()}>
+      <button
+        class="grid-pill mono"
+        onclick={() => (snapMenuOpen = !snapMenuOpen)}
+        title="Snap Division Presets (Ctrl+1 / Ctrl+2 / Ctrl+4)"
+      >
+        {project.snapEnabled ? project.gridLabel : 'Off'}
+      </button>
+
+      {#if snapMenuOpen}
+        <div class="snap-menu">
+          {#each SNAP_PRESETS as preset}
+            <button
+              class="snap-opt mono"
+              class:active={preset.value === null
+                ? !project.snapEnabled
+                : project.snapEnabled && Math.abs(project.snapDivision - preset.value) < 0.001}
+              onclick={() => {
+                if (preset.value === null) {
+                  project.snapEnabled = false;
+                } else {
+                  project.snapEnabled = true;
+                  project.snapDivision = preset.value;
+                }
+                snapMenuOpen = false;
+              }}
+            >
+              {preset.label}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
     <div class="sep"></div>
     <button class="zoom-btn" onclick={() => project.zoomOut()} title="Zoom Out (-)">
       <Icons name="zoomOut" size={14} />
@@ -1931,8 +2152,13 @@
         <button
           class="ctx-item danger"
           onclick={() => {
-            project.deleteClip(cid);
             contextMenu = null;
+            project.askConfirm({
+              title: 'DELETE CLIP?',
+              message: 'Remove this audio clip from the timeline? You can undo with Ctrl+Z.',
+              confirmLabel: 'Delete Clip',
+              onConfirm: () => project.deleteClip(cid),
+            });
           }}
         >
           <span>Delete</span><kbd>Del</kbd>
@@ -1998,8 +2224,13 @@
         <button
           class="ctx-item danger"
           onclick={() => {
-            project.deleteMidiClip(mcid);
             contextMenu = null;
+            project.askConfirm({
+              title: 'DELETE MIDI CLIP?',
+              message: 'Remove this MIDI clip from the timeline? You can undo with Ctrl+Z.',
+              confirmLabel: 'Delete Clip',
+              onConfirm: () => project.deleteMidiClip(mcid),
+            });
           }}
         >
           <span>Delete</span><kbd>Del</kbd>
@@ -2122,6 +2353,44 @@
   .grid-pill:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
+  }
+
+  .snap-wrap {
+    position: relative;
+  }
+
+  .snap-menu {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    right: 0;
+    min-width: 92px;
+    background: var(--bg-elevated);
+    border-radius: 6px;
+    padding: 4px;
+    box-shadow: var(--shadow-popover);
+    z-index: 220;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .snap-opt {
+    padding: 5px 10px;
+    border-radius: 5px;
+    font-size: 11px;
+    text-align: left;
+    color: var(--text-secondary);
+  }
+
+  .snap-opt:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .snap-opt.active {
+    background: var(--text-primary);
+    color: var(--text-inverse);
+    font-weight: 700;
   }
 
   .sep {

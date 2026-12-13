@@ -9,58 +9,58 @@
   font-display: swap;
 }
 
-/* ─────────── Light Mode (Default — Teenage Engineering / Neutone) ─────────── */
+/* ─────────── Dark Mode (Default) ─────────── */
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 
-  --bg-root: #f2f2ef;
-  --bg-surface: #e8e8e4;
-  --bg-panel: #ecece8;
-  --bg-elevated: #ffffff;
-  --bg-input: #e2e2dd;
-  --bg-hover: #dcdcd6;
-  --bg-active: #d1d1ca;
+  --bg-root: #141416;
+  --bg-surface: #1b1b1e;
+  --bg-panel: #1f1f23;
+  --bg-elevated: #27272c;
+  --bg-input: #2c2c31;
+  --bg-hover: #35353b;
+  --bg-active: #404048;
 
   /* Borderless design: subtle luminance stepping instead of borders */
   --border-subtle: transparent;
   --border-default: transparent;
   --border-strong: transparent;
-  --border-selected: #141416;
+  --border-selected: #f4f4f1;
 
   /* High-contrast neutral inks */
-  --text-primary: #141416;
-  --text-secondary: #4e4e55;
-  --text-muted: #7a7a82;
-  --text-inverse: #f7f7f5;
+  --text-primary: #f4f4f1;
+  --text-secondary: #a8a8b0;
+  --text-muted: #76767e;
+  --text-inverse: #141416;
 
   /* Knobs (Neutone big matte dial) */
-  --knob-body: #2d2d31;
-  --knob-body-hover: #1e1e21;
-  --knob-needle: #f7f7f5;
+  --knob-body: #e8e8e4;
+  --knob-body-hover: #ffffff;
+  --knob-needle: #141416;
 
   /* Restrained functional accents */
-  --accent-blue: #2f66f3;
-  --accent-blue-soft: rgba(47, 102, 243, 0.12);
-  --accent-green: #2d8a68;
-  --accent-green-soft: rgba(45, 138, 104, 0.12);
-  --accent-amber: #d9822b;
-  --accent-red: #dc3535;
-  --accent-red-soft: rgba(220, 53, 53, 0.12);
-  --accent-purple: #2d2d31;
-  --accent-peach: #e08e36;
-  --accent-pink: #dc3535;
+  --accent-blue: #5c8dff;
+  --accent-blue-soft: rgba(92, 141, 255, 0.18);
+  --accent-green: #45b388;
+  --accent-green-soft: rgba(69, 179, 136, 0.2);
+  --accent-amber: #f0a44d;
+  --accent-red: #ef5350;
+  --accent-red-soft: rgba(239, 83, 80, 0.2);
+  --accent-purple: #e8e8e4;
+  --accent-peach: #f0a44d;
+  --accent-pink: #ef5350;
 
-  /* Track Colors — restrained industrial set */
-  --track-1: #2f66f3;
-  --track-2: #2d8a68;
-  --track-3: #e08e36;
-  --track-4: #d94848;
-  --track-5: #6c5ce7;
-  --track-6: #2b9eb3;
+  /* Track Colors — slightly richer industrial set */
+  --track-1: #2962ff;
+  --track-2: #219668;
+  --track-3: #e88b25;
+  --track-4: #e03e4d;
+  --track-5: #7455f0;
+  --track-6: #1ea3bd;
 
   /* Typography */
-  --font-display: 'Vicente', 'Space Grotesk', sans-serif;
-  --font-sans: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Vicente', 'Plus Jakarta Sans', sans-serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
 
   /* Uniform 6px geometry */
@@ -79,59 +79,59 @@
   --ruler-height: 30px;
 
   /* Minimal floating elevation only */
-  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.12);
-  --shadow-soft: 0 4px 14px rgba(0, 0, 0, 0.08);
-  --dock-bg: rgba(255, 255, 255, 0.88);
-  --slider-track: #d6d6d0;
-  --slider-fill: #2d2d31;
-  --slider-thumb: #141416;
-  --scrollbar-thumb: rgba(20, 20, 22, 0.16);
-  --scrollbar-thumb-hover: rgba(20, 20, 22, 0.28);
-}
-
-/* ─────────── Dark Mode (Toggled in Studio Settings) ─────────── */
-[data-theme='dark'] {
-  color-scheme: dark;
-
-  --bg-root: #141416;
-  --bg-surface: #1b1b1e;
-  --bg-panel: #1f1f23;
-  --bg-elevated: #27272c;
-  --bg-input: #2c2c31;
-  --bg-hover: #35353b;
-  --bg-active: #404048;
-
-  --border-subtle: transparent;
-  --border-default: transparent;
-  --border-strong: transparent;
-  --border-selected: #f4f4f1;
-
-  --text-primary: #f4f4f1;
-  --text-secondary: #a8a8b0;
-  --text-muted: #76767e;
-  --text-inverse: #141416;
-
-  --knob-body: #e8e8e4;
-  --knob-body-hover: #ffffff;
-  --knob-needle: #141416;
-
-  --accent-blue: #5c8dff;
-  --accent-blue-soft: rgba(92, 141, 255, 0.18);
-  --accent-green: #45b388;
-  --accent-green-soft: rgba(69, 179, 136, 0.18);
-  --accent-amber: #f0a44d;
-  --accent-red: #ef5350;
-  --accent-red-soft: rgba(239, 83, 80, 0.2);
-  --accent-purple: #e8e8e4;
-  --accent-peach: #f0a44d;
-  --accent-pink: #ef5350;
-
   --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.45);
   --shadow-soft: 0 6px 18px rgba(0, 0, 0, 0.3);
-  --dock-bg: rgba(31, 31, 35, 0.9);
+  --dock-bg: rgba(31, 31, 35, 0.92);
   --slider-track: #35353b;
   --slider-fill: #e8e8e4;
   --slider-thumb: #ffffff;
   --scrollbar-thumb: rgba(255, 255, 255, 0.14);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.26);
+}
+
+/* ─────────── Light Mode (Toggled in Studio Settings) ─────────── */
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-root: #f2f2ef;
+  --bg-surface: #e8e8e4;
+  --bg-panel: #ecece8;
+  --bg-elevated: #ffffff;
+  --bg-input: #e2e2dd;
+  --bg-hover: #dcdcd6;
+  --bg-active: #d1d1ca;
+
+  --border-subtle: transparent;
+  --border-default: transparent;
+  --border-strong: transparent;
+  --border-selected: #141416;
+
+  --text-primary: #141416;
+  --text-secondary: #4e4e55;
+  --text-muted: #7a7a82;
+  --text-inverse: #f7f7f5;
+
+  --knob-body: #2d2d31;
+  --knob-body-hover: #1e1e21;
+  --knob-needle: #f7f7f5;
+
+  --accent-blue: #2f66f3;
+  --accent-blue-soft: rgba(47, 102, 243, 0.12);
+  --accent-green: #2d8a68;
+  --accent-green-soft: rgba(45, 138, 104, 0.14);
+  --accent-amber: #d9822b;
+  --accent-red: #dc3535;
+  --accent-red-soft: rgba(220, 53, 53, 0.12);
+  --accent-purple: #2d2d31;
+  --accent-peach: #e08e36;
+  --accent-pink: #dc3535;
+
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.12);
+  --shadow-soft: 0 4px 14px rgba(0, 0, 0, 0.08);
+  --dock-bg: rgba(255, 255, 255, 0.9);
+  --slider-track: #d6d6d0;
+  --slider-fill: #2d2d31;
+  --slider-thumb: #141416;
+  --scrollbar-thumb: rgba(20, 20, 22, 0.16);
+  --scrollbar-thumb-hover: rgba(20, 20, 22, 0.28);
 }

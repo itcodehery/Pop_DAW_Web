@@ -32,6 +32,20 @@
   <div class="rail-bottom">
     <button
       class="rail-btn"
+      class:active={project.clipPickerOpen}
+      onclick={() => (project.clipPickerOpen = !project.clipPickerOpen)}
+      title="Clip Picker (View all clips)"
+      aria-label="Clip Picker"
+    >
+      <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="2" width="5.5" height="5.5" rx="1.2" />
+        <rect x="10.5" y="2" width="5.5" height="5.5" rx="1.2" />
+        <rect x="2" y="10.5" width="5.5" height="5.5" rx="1.2" />
+        <rect x="10.5" y="10.5" width="5.5" height="5.5" rx="1.2" />
+      </svg>
+    </button>
+    <button
+      class="rail-btn"
       class:active={project.bottomPanelOpen && project.bottomPanelTab === 'mixer'}
       onclick={() => project.toggleBottomPanel('mixer')}
       title="Mixer Console (Shift+Tab)"

@@ -453,6 +453,7 @@ export interface Track {
   volumeDb: number;
   pan: number; // -1..1
   level: number; // 0..1 live meter
+  height?: number; // individual lane height in px (default 68)
   clips: AudioClip[];
   midiClips: MidiClip[];
   effects: TrackEffect[];

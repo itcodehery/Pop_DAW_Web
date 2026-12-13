@@ -9,10 +9,16 @@
   import BottomDock from './components/BottomDock.svelte';
   import WelcomeScreen from './components/WelcomeScreen.svelte';
   import ExportDialog from './components/ExportDialog.svelte';
+  import CollabModal from './components/CollabModal.svelte';
+  import CollabFeed from './components/CollabFeed.svelte';
+  import ConfirmDialog from './components/ConfirmDialog.svelte';
+  import ClipPicker from './components/ClipPicker.svelte';
+  import { collab } from './state/collab.svelte';
   import { saveCurrentProject, startAutosave } from './state/projectIO';
 
   onMount(() => {
     startAutosave();
+    collab.detectInviteFromUrl();
     // Ableton Computer MIDI Keyboard mapping (A-K = C..C octave)
     const QWERTY_NOTE_MAP: Record<string, number> = {
       a: 0,
@@ -44,6 +50,19 @@
 
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+
+      // Intercept Ctrl+W / Cmd+W where browsers allow it
+      if (mod && key === 'w') {
+        e.preventDefault();
+        void saveCurrentProject().then(() =>
+          project.showToast(
+            collab.connected
+              ? 'Leave or end the live session before closing'
+              : 'Project saved — use the PopDAW logo to go home',
+          ),
+        );
+        return;
+      }
 
       // Project-level shortcuts
       if (mod && key === 's') {
@@ -249,9 +268,25 @@
         if (hasMidiNotesSel) {
           e.preventDefault();
           project.deleteSelectedMidiNotes();
-        } else if (project.selectedClipId || project.selectedMidiClipId) {
+        } else if (
+          project.selectedClipId ||
+          project.selectedMidiClipId ||
+          project.selectedClipIds.length > 0 ||
+          project.selectedMidiClipIds.length > 0
+        ) {
           e.preventDefault();
-          project.deleteSelectedClip();
+          const count =
+            Math.max(project.selectedClipIds.length, project.selectedClipId ? 1 : 0) +
+            Math.max(project.selectedMidiClipIds.length, project.selectedMidiClipId ? 1 : 0);
+          project.askConfirm({
+            title: count > 1 ? `DELETE ${count} CLIPS?` : 'DELETE CLIP?',
+            message:
+              count > 1
+                ? `Remove ${count} selected clips from the timeline? You can undo with Ctrl+Z.`
+                : 'Remove this clip from the timeline? You can undo with Ctrl+Z.',
+            confirmLabel: 'Delete',
+            onConfirm: () => project.deleteSelectedClip(),
+          });
         }
       }
     };
@@ -265,9 +300,16 @@
       }
     };
 
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
@@ -275,6 +317,10 @@
 </script>
 
 <ExportDialog />
+<CollabModal />
+<CollabFeed />
+<ConfirmDialog />
+<ClipPicker />
 
 {#if project.view === 'welcome'}
   <WelcomeScreen />

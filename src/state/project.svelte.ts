@@ -27,12 +27,12 @@ import {
 } from '../audio/types';
 
 const TRACK_COLORS = [
-  '#2f66f3', // TE Blue
-  '#2d8a68', // Muted Sage Green
-  '#e08e36', // Signal Amber
-  '#d94848', // TE Red
-  '#6c5ce7', // Muted Indigo
-  '#2b9eb3', // Industrial Teal
+  '#2962ff', // TE Blue
+  '#219668', // Sage Green
+  '#e88b25', // Signal Amber
+  '#e03e4d', // TE Red
+  '#7455f0', // Indigo
+  '#1ea3bd', // Industrial Teal
 ];
 
 function uid(prefix: string): string {
@@ -98,9 +98,9 @@ class ProjectStore {
   timeSigNumerator = $state(4);
   timeSigDenominator = $state(4);
   theme = $state<'light' | 'dark'>(
-    typeof localStorage !== 'undefined' && localStorage.getItem('popdaw-theme') === 'dark'
-      ? 'dark'
-      : 'light',
+    typeof localStorage !== 'undefined' && localStorage.getItem('popdaw-theme') === 'light'
+      ? 'light'
+      : 'dark',
   );
 
   // Transport state
@@ -139,6 +139,8 @@ class ProjectStore {
 
   // Timeline view state
   pixelsPerSecond = $state(96);
+  timelineViewportWidth = $state(900);
+  timelineViewportHeight = $state(420);
   snapEnabled = $state(true);
   snapDivision = $state<number>(1); // in beats: 4=bar, 1=beat, 0.5=1/8, 0.25=1/16
   activeTool = $state<TimelineTool>('select');
@@ -157,7 +159,30 @@ class ProjectStore {
   bottomPanelTab = $state<BottomPanelTab>('mixer');
 
   // Toast notifications
+  // Global toast + confirm dialog + clip picker overlay
+  clipPickerOpen = $state(false);
   toastMessage = $state('');
+  confirmDialog = $state<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    onConfirm: () => void;
+  } | null>(null);
+
+  askConfirm(opts: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    onConfirm: () => void;
+  }): void {
+    this.confirmDialog = opts;
+  }
+
+  resolveConfirm(accepted: boolean): void {
+    const dlg = this.confirmDialog;
+    this.confirmDialog = null;
+    if (accepted && dlg) dlg.onConfirm();
+  }
   private toastTimer: number | null = null;
 
   // Undo / Redo stacks
@@ -2207,6 +2232,76 @@ class ProjectStore {
 
   zoomOut(): void {
     this.pixelsPerSecond = Math.max(28, Math.round(this.pixelsPerSecond / 1.25));
+  }
+
+  // Per-track height helpers (default 68px, clamped 40..220px)
+  getTrackHeight(track: Track | undefined): number {
+    if (!track) return 68;
+    return Math.max(40, Math.min(220, Math.round(track.height ?? 68)));
+  }
+
+  getTrackTop(trackIdx: number): number {
+    let top = 0;
+    const vis = this.visibleTracks;
+    for (let i = 0; i < trackIdx && i < vis.length; i++) {
+      top += this.getTrackHeight(vis[i]);
+    }
+    return top;
+  }
+
+  getTotalTracksHeight(): number {
+    let sum = 0;
+    for (const t of this.visibleTracks) sum += this.getTrackHeight(t);
+    return sum;
+  }
+
+  getTrackIndexAtY(contentY: number): number {
+    const vis = this.visibleTracks;
+    if (vis.length === 0) return -1;
+    let y = 0;
+    for (let i = 0; i < vis.length; i++) {
+      const h = this.getTrackHeight(vis[i]);
+      if (contentY < y + h) return i;
+      y += h;
+    }
+    return vis.length - 1;
+  }
+
+  setTrackHeight(trackId: string, height: number): void {
+    const track = this.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    track.height = Math.max(40, Math.min(220, Math.round(height)));
+  }
+
+  setAllTracksHeight(height: number): void {
+    const clamped = Math.max(40, Math.min(220, Math.round(height)));
+    for (const t of this.tracks) t.height = clamped;
+  }
+
+  fitTracksToWidth(): void {
+    let maxEnd = 0;
+    for (const t of this.tracks) {
+      for (const c of t.clips) {
+        if (c.startTime + c.duration > maxEnd) maxEnd = c.startTime + c.duration;
+      }
+      for (const mc of t.midiClips ?? []) {
+        if (mc.startTime + mc.duration > maxEnd) maxEnd = mc.startTime + mc.duration;
+      }
+    }
+    const targetSec = Math.max(8, maxEnd * 1.06);
+    const availW = Math.max(240, this.timelineViewportWidth - 32);
+    this.pixelsPerSecond = Math.max(12, Math.min(360, Math.round(availW / targetSec)));
+    this.showToast('Fitted clips to width');
+  }
+
+  fitTracksToHeight(): void {
+    const vis = this.visibleTracks;
+    if (vis.length === 0) return;
+    const availH = Math.max(160, this.timelineViewportHeight - 30); // minus ruler height
+    const perTrack = Math.max(40, Math.min(220, Math.floor(availH / vis.length)));
+    for (const t of vis) t.height = perTrack;
+    this.scrollTop = 0;
+    this.showToast(`Fitted ${vis.length} tracks to height`);
   }
 }
 

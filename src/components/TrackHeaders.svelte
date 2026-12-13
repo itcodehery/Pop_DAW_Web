@@ -1,5 +1,6 @@
 <script lang="ts">
   import { project } from '../state/project.svelte';
+  import { boostAccent } from '../utils/color';
   import { getTrackAutomatableParams, type Track } from '../audio/types';
   import Icons from './Icons.svelte';
   import CustomSelect from './ui/CustomSelect.svelte';
@@ -15,6 +16,33 @@
   let renamingId = $state<string | null>(null);
   let renameDraft = $state('');
   let hexDraft = $state('');
+
+  function startTrackResize(e: PointerEvent, track: Track) {
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    const startH = project.getTrackHeight(track);
+    const onMove = (ev: PointerEvent) => {
+      project.setTrackHeight(track.id, startH + (ev.clientY - startY));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function handleHeaderWheel(e: WheelEvent) {
+    if (!e.altKey) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 12 : -12;
+    const avg =
+      project.visibleTracks.length > 0
+        ? project.getTotalTracksHeight() / project.visibleTracks.length
+        : 68;
+    project.setAllTracksHeight(avg + delta);
+  }
 
   let menuTrack = $derived(
     menu ? (project.tracks.find((t) => t.id === menu!.trackId) ?? null) : null,
@@ -144,6 +172,8 @@
       {@const isMultiSel = project.selectedTrackIds.includes(track.id)}
       {@const isGroup = track.type === 'group'}
       {@const isChild = !!track.groupId}
+      {@const accent = boostAccent(track.color)}
+      {@const rowH = Math.max(40, Math.min(220, Math.round(track.height ?? 68)))}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
@@ -152,15 +182,22 @@
         class:is-group={isGroup}
         class:is-child={isChild}
         class:auto-mode={project.automationMode}
+        style={`height:${rowH}px;min-height:${rowH}px;max-height:${rowH}px;`}
         onclick={(e) => handleTrackClick(e, track)}
         oncontextmenu={(e) => openMenu(e, track.id)}
         ondblclick={() => startRename(track.id)}
+        onwheel={handleHeaderWheel}
       >
+        <div
+          class="resize-edge"
+          onpointerdown={(e) => startTrackResize(e, track)}
+          title="Drag edge to resize this track (Alt+Scroll resizes all)"
+        ></div>
         {#if isChild}
           <div class="group-bracket" style:background={groupColor(track.groupId)}></div>
         {/if}
 
-        <div class="color-bar" style:background={track.color}></div>
+        <div class="color-bar" style:background={accent}></div>
 
         <div class="track-main">
           <div class="row-top">
@@ -187,9 +224,9 @@
               {/if}
 
               <span
-                class="type-tag mono"
-                class:midi={track.type === 'instrument' || track.type === 'drums'}
-                class:grp={isGroup}
+                class="type-tag"
+                style:background={`${accent}28`}
+                style:color={accent}
               >
                 {track.type === 'group'
                   ? 'GRP'
@@ -229,7 +266,12 @@
               class="del-btn"
               onclick={(e) => {
                 e.stopPropagation();
-                project.removeTrack(track.id);
+                project.askConfirm({
+                  title: 'DELETE TRACK?',
+                  message: `Delete "${track.name}" and all its clips? You can undo with Ctrl+Z.`,
+                  confirmLabel: 'Delete Track',
+                  onConfirm: () => project.removeTrack(track.id),
+                });
               }}
               title="Remove Track"
             >
@@ -426,7 +468,7 @@
         <button
           class="swatch"
           class:active={menuTrack.color.toLowerCase() === c}
-          style:background={c}
+          style:background={boostAccent(c)}
           onclick={() => {
             project.setTrackColor(menuTrack.id, c);
             hexDraft = c;
@@ -454,8 +496,14 @@
     <button
       class="tm-item danger"
       onclick={() => {
-        project.removeTrack(menuTrack.id);
+        const t = menuTrack;
         menu = null;
+        project.askConfirm({
+          title: 'DELETE TRACK?',
+          message: `Delete "${t.name}" and all its clips? You can undo with Ctrl+Z.`,
+          confirmLabel: 'Delete Track',
+          onConfirm: () => project.removeTrack(t.id),
+        });
       }}
     >
       <span>{menuTrack.type === 'group' ? 'Delete Group (Keep Tracks)' : 'Delete Track'}</span>
@@ -523,18 +571,37 @@
 
   .headers-list {
     flex: 1;
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
     overflow-x: hidden;
+    padding-bottom: 120px;
   }
 
   .track-header {
-    height: var(--track-row-height);
     border-bottom: none;
     display: flex;
     position: relative;
     background: transparent;
     transition: background 0.2s cubic-bezier(0.22, 1, 0.36, 1);
     cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .resize-edge {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 7px;
+    cursor: ns-resize;
+    z-index: 8;
+    transition: background 0.14s ease;
+  }
+
+  .resize-edge:hover {
+    background: var(--accent-blue);
+    opacity: 0.45;
   }
 
   .track-header:hover {
@@ -654,24 +721,15 @@
   }
 
   .type-tag {
-    font-size: 8.5px;
+    font-family: var(--font-sans);
+    font-size: 9px;
     font-weight: 700;
     letter-spacing: 0.04em;
-    padding: 1px 4px;
+    padding: 1.5px 5px;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.07);
-    color: var(--text-muted);
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
     flex-shrink: 0;
-  }
-
-  .type-tag.midi {
-    background: var(--accent-blue-soft);
-    color: var(--accent-blue);
-  }
-
-  .type-tag.grp {
-    background: rgba(201, 168, 255, 0.2);
-    color: var(--accent-purple);
   }
 
   .track-name {

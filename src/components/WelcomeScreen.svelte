@@ -13,7 +13,7 @@
   import { project } from '../state/project.svelte';
   import popLogo from '../assets/popdaw-logo.png';
 
-  type NavTab = 'projects' | 'shortcuts' | 'about';
+  type NavTab = 'projects' | 'shortcuts' | 'settings' | 'about';
 
   let tab = $state<NavTab>('projects');
   let recents = $state<ProjectMeta[]>([]);
@@ -169,6 +169,9 @@
       </button>
       <button class="nav-btn" class:active={tab === 'shortcuts'} onclick={() => (tab = 'shortcuts')}>
         <span class="nav-dot d2"></span>Shortcuts
+      </button>
+      <button class="nav-btn" class:active={tab === 'settings'} onclick={() => (tab = 'settings')}>
+        <span class="nav-dot d4"></span>Settings
       </button>
       <button class="nav-btn" class:active={tab === 'about'} onclick={() => (tab = 'about')}>
         <span class="nav-dot d3"></span>About
@@ -333,7 +336,7 @@
           {/each}
         </div>
       </section>
-    {:else}
+    {:else if tab === 'about'}
       <section class="doc">
         <h1 class="hero-title small">About Pop</h1>
         <p class="hero-sub about">
@@ -343,6 +346,39 @@
           <span class="mono">.popdaw</span> backup, and <strong>Export Audio</strong> for WAV
           mixdowns and stems.
         </p>
+      </section>
+    {:else if tab === 'settings'}
+      <section class="settings-section">
+        <h2 class="section-title">SETTINGS</h2>
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-name">Dark Mode</div>
+            <div class="setting-desc">Switch between the default dark chassis and light mode.</div>
+          </div>
+          <button
+            class="switch"
+            class:on={project.theme === 'dark'}
+            onclick={() => project.toggleTheme()}
+            aria-label="Toggle Dark Mode"
+          >
+            <span class="knob"></span>
+          </button>
+        </div>
+
+        <div class="setting-card">
+          <div class="setting-info">
+            <div class="setting-name">Snap to Grid</div>
+            <div class="setting-desc">Align clip placement, trims, and notes to the timeline grid.</div>
+          </div>
+          <button
+            class="switch"
+            class:on={project.snapEnabled}
+            onclick={() => (project.snapEnabled = !project.snapEnabled)}
+            aria-label="Toggle Snap to Grid"
+          >
+            <span class="knob"></span>
+          </button>
+        </div>
       </section>
     {/if}
   </main>
@@ -373,6 +409,74 @@
   .b1 { width: 420px; height: 420px; background: #c9a8ff; top: -120px; right: 8%; }
   .b2 { width: 360px; height: 360px; background: #ff9fb2; bottom: -140px; left: 24%; opacity: 0.22; }
   .b3 { width: 300px; height: 300px; background: #a5c0ff; bottom: 10%; right: -80px; opacity: 0.22; }
+
+  :global([data-theme='light']) .welcome-logo {
+    filter: invert(0.92);
+  }
+
+  .nav-dot.d4 {
+    background: var(--accent-green);
+  }
+
+  .settings-section {
+    max-width: 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .setting-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 16px;
+    border-radius: 6px;
+    background: var(--bg-elevated);
+  }
+
+  .setting-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .setting-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .setting-desc {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .switch {
+    width: 36px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--bg-active);
+    position: relative;
+    padding: 2px;
+    flex-shrink: 0;
+  }
+
+  .switch.on {
+    background: var(--text-primary);
+  }
+
+  .switch .knob {
+    display: block;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--bg-elevated);
+  }
+
+  .switch.on .knob {
+    transform: translateX(16px);
+  }
 
   .sparkle {
     position: absolute;
