@@ -167,7 +167,7 @@
     height: 32px;
     padding: 0 4px 0 9px;
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-sm);
     gap: 4px;
     cursor: ns-resize;
@@ -182,7 +182,7 @@
 
   .num-field:hover,
   .num-field.dragging {
-    border-color: var(--border-strong);
+    border-color: transparent;
     background: var(--bg-hover);
   }
 

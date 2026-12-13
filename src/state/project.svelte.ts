@@ -3,6 +3,7 @@ import { generateStarterDemo } from '../audio/DemoGenerator';
 import { micRecorder } from '../audio/MicRecorder';
 import { sampledInstrumentLoader } from '../audio/instruments/SampledInstrumentLoader';
 import { webMidiManager, type MidiDeviceInfo } from '../audio/WebMidiManager';
+import { snapPitchToScale } from '../audio/scales';
 import {
   computeNormalizeGainDb,
   createDefaultEffect,
@@ -10,6 +11,7 @@ import {
   extractWaveformPeaks,
   INSTRUMENT_PRESETS,
   type AudioClip,
+  type AutomationPoint,
   type BottomPanelTab,
   type EffectType,
   type InstrumentConfig,
@@ -25,12 +27,12 @@ import {
 } from '../audio/types';
 
 const TRACK_COLORS = [
-  '#a5c0ff',
-  '#a8e6c1',
-  '#ffd98e',
-  '#ff9fb2',
-  '#c9a8ff',
-  '#8fe0e8',
+  '#2f66f3', // TE Blue
+  '#2d8a68', // Muted Sage Green
+  '#e08e36', // Signal Amber
+  '#d94848', // TE Red
+  '#6c5ce7', // Muted Indigo
+  '#2b9eb3', // Industrial Teal
 ];
 
 function uid(prefix: string): string {
@@ -95,6 +97,11 @@ class ProjectStore {
   bpm = $state(120);
   timeSigNumerator = $state(4);
   timeSigDenominator = $state(4);
+  theme = $state<'light' | 'dark'>(
+    typeof localStorage !== 'undefined' && localStorage.getItem('popdaw-theme') === 'dark'
+      ? 'dark'
+      : 'light',
+  );
 
   // Transport state
   isPlaying = $state(false);
@@ -111,8 +118,11 @@ class ProjectStore {
   // Tracks & selection
   tracks = $state<Track[]>(createInitialTracks());
   selectedTrackId = $state<string | null>(null);
+  selectedTrackIds = $state<string[]>([]);
   selectedClipId = $state<string | null>(null);
+  selectedClipIds = $state<string[]>([]);
   selectedMidiClipId = $state<string | null>(null);
+  selectedMidiClipIds = $state<string[]>([]);
   selectedMidiNoteIds = $state<string[]>([]);
 
   // Piano Roll UI state
@@ -132,7 +142,13 @@ class ProjectStore {
   snapEnabled = $state(true);
   snapDivision = $state<number>(1); // in beats: 4=bar, 1=beat, 0.5=1/8, 0.25=1/16
   activeTool = $state<TimelineTool>('select');
+  automationMode = $state(false);
   scrollTop = $state(0);
+
+  // Musical Key / Scale (highlighted in Piano Roll)
+  scaleRoot = $state(0); // 0 = C, 1 = C#, ... 11 = B
+  scaleId = $state('major');
+  scaleHighlightEnabled = $state(true);
 
   // UI panels
   sidebarOpen = $state(true);
@@ -201,7 +217,24 @@ class ProjectStore {
     audioEngine.seek(0);
   }
 
+  setTheme(next: 'light' | 'dark'): void {
+    this.theme = next;
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.theme = next;
+    }
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('popdaw-theme', next);
+    }
+  }
+
+  toggleTheme(): void {
+    this.setTheme(this.theme === 'light' ? 'dark' : 'light');
+  }
+
   constructor() {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.theme = this.theme;
+    }
     this.selectedTrackId = this.tracks[0]?.id ?? null;
 
     audioEngine.setBpm(this.bpm);
@@ -238,6 +271,18 @@ class ProjectStore {
 
   get selectedTrack(): Track | null {
     return this.tracks.find((t) => t.id === this.selectedTrackId) ?? null;
+  }
+
+  /** Tracks visible in the arrangement (hides children of collapsed groups). */
+  get visibleTracks(): Track[] {
+    const collapsedGroups = new Set(
+      this.tracks.filter((t) => t.type === 'group' && t.collapsed).map((t) => t.id),
+    );
+    return this.tracks.filter((t) => !t.groupId || !collapsedGroups.has(t.groupId));
+  }
+
+  get groupTracks(): Track[] {
+    return this.tracks.filter((t) => t.type === 'group');
   }
 
   get selectedClip(): AudioClip | null {
@@ -283,6 +328,14 @@ class ProjectStore {
         })),
         effects: t.effects.map((fx) => ({ ...fx, params: { ...fx.params } })),
         instrument: t.instrument ? { ...t.instrument } : undefined,
+        automations: t.automations
+          ? Object.fromEntries(
+              Object.entries(t.automations).map(([k, pts]) => [
+                k,
+                pts.map((p) => ({ ...p })),
+              ]),
+            )
+          : undefined,
       })),
     };
   }
@@ -532,8 +585,167 @@ class ProjectStore {
   }
 
   setTimeSigNumerator(num: number): void {
-    this.timeSigNumerator = Math.max(2, Math.min(12, num));
+    this.setTimeSignature(num, this.timeSigDenominator);
+  }
+
+  setTimeSignature(num: number, den: number): void {
+    this.timeSigNumerator = Math.max(1, Math.min(16, Math.round(num)));
+    this.timeSigDenominator = [2, 4, 8, 16].includes(den) ? den : 4;
     audioEngine.setTimeSignature(this.timeSigNumerator);
+  }
+
+  // --- Automation CRUD ---
+  setTrackAutomationParam(trackId: string, paramId: string): void {
+    const track = this.tracks.find((t) => t.id === trackId);
+    if (!track) return;
+    track.activeAutomationParam = paramId;
+  }
+
+  addAutomationPoint(
+    trackId: string,
+    paramId: string,
+    timeSec: number,
+    value: number,
+  ): AutomationPoint | null {
+    const track = this.tracks.find((t) => t.id === trackId);
+    if (!track) return null;
+    this.pushHistory();
+    if (!track.automations) track.automations = {};
+    const lane = track.automations[paramId] ? [...track.automations[paramId]] : [];
+    const pt: AutomationPoint = {
+      id: uid('aut'),
+      timeSec: Math.max(0, timeSec),
+      value,
+    };
+    lane.push(pt);
+    lane.sort((a, b) => a.timeSec - b.timeSec);
+    track.automations[paramId] = lane;
+    return pt;
+  }
+
+  updateAutomationPoint(
+    trackId: string,
+    paramId: string,
+    pointId: string,
+    timeSec: number,
+    value: number,
+  ): void {
+    const track = this.tracks.find((t) => t.id === trackId);
+    const lane = track?.automations?.[paramId];
+    if (!lane) return;
+    const pt = lane.find((p) => p.id === pointId);
+    if (!pt) return;
+    pt.timeSec = Math.max(0, timeSec);
+    pt.value = value;
+    lane.sort((a, b) => a.timeSec - b.timeSec);
+  }
+
+  deleteAutomationPoint(trackId: string, paramId: string, pointId: string): void {
+    const track = this.tracks.find((t) => t.id === trackId);
+    const lane = track?.automations?.[paramId];
+    if (!lane) return;
+    this.pushHistory();
+    track!.automations![paramId] = lane.filter((p) => p.id !== pointId);
+  }
+
+  clearAutomationLane(trackId: string, paramId: string): void {
+    const track = this.tracks.find((t) => t.id === trackId);
+    if (!track?.automations?.[paramId]) return;
+    this.pushHistory();
+    delete track.automations[paramId];
+    this.showToast('Cleared automation lane');
+  }
+
+  // --- Piano Roll Image 1 Clip & Pitch/Time Transforms ---
+  setMidiClipLengthBeats(clipId: string, beats: number): void {
+    const found = this.findMidiClip(clipId);
+    if (!found) return;
+    const clampedBeats = Math.max(0.5, Math.min(256, beats));
+    this.pushHistory();
+    found.clip.duration = clampedBeats * this.beatDurationSeconds;
+  }
+
+  setMidiClipLoopLengthBeats(clipId: string, beats: number): void {
+    const found = this.findMidiClip(clipId);
+    if (!found) return;
+    this.pushHistory();
+    found.clip.loopLengthBeats = Math.max(0.5, Math.min(128, beats));
+  }
+
+  fitNotesToScale(clipId?: string): void {
+    const id = clipId ?? this.selectedMidiClipId;
+    if (!id) return;
+    const found = this.findMidiClip(id);
+    if (!found || found.clip.notes.length === 0) return;
+    this.pushHistory();
+    const idSet = new Set(this.selectedMidiNoteIds);
+    const targets =
+      idSet.size > 0
+        ? found.clip.notes.filter((n) => idSet.has(n.id))
+        : found.clip.notes;
+    for (const n of targets) {
+      n.pitch = snapPitchToScale(n.pitch, this.scaleRoot, this.scaleId);
+    }
+    this.showToast('Fitted notes to scale');
+  }
+
+  invertMidiNotes(clipId?: string): void {
+    const id = clipId ?? this.selectedMidiClipId;
+    if (!id) return;
+    const found = this.findMidiClip(id);
+    if (!found || found.clip.notes.length === 0) return;
+    this.pushHistory();
+    const idSet = new Set(this.selectedMidiNoteIds);
+    const targets =
+      idSet.size > 0
+        ? found.clip.notes.filter((n) => idSet.has(n.id))
+        : found.clip.notes;
+    const minP = Math.min(...targets.map((n) => n.pitch));
+    const maxP = Math.max(...targets.map((n) => n.pitch));
+    for (const n of targets) {
+      n.pitch = Math.max(0, Math.min(127, maxP - (n.pitch - minP)));
+    }
+    this.showToast('Inverted note pitches');
+  }
+
+  reverseMidiNotes(clipId?: string): void {
+    const id = clipId ?? this.selectedMidiClipId;
+    if (!id) return;
+    const found = this.findMidiClip(id);
+    if (!found || found.clip.notes.length === 0) return;
+    this.pushHistory();
+    const idSet = new Set(this.selectedMidiNoteIds);
+    const targets =
+      idSet.size > 0
+        ? found.clip.notes.filter((n) => idSet.has(n.id))
+        : found.clip.notes;
+    const minStart = Math.min(...targets.map((n) => n.startBeat));
+    const maxEnd = Math.max(...targets.map((n) => n.startBeat + n.durationBeats));
+    for (const n of targets) {
+      const newStart = maxEnd - (n.startBeat + n.durationBeats) + minStart;
+      n.startBeat = Math.max(0, Number(newStart.toFixed(3)));
+    }
+    this.showToast('Reversed MIDI pattern');
+  }
+
+  addIntervalToNotes(semitones: number, clipId?: string): void {
+    const id = clipId ?? this.selectedMidiClipId;
+    if (!id || semitones === 0) return;
+    const found = this.findMidiClip(id);
+    if (!found || found.clip.notes.length === 0) return;
+    this.pushHistory();
+    const idSet = new Set(this.selectedMidiNoteIds);
+    const targets =
+      idSet.size > 0
+        ? found.clip.notes.filter((n) => idSet.has(n.id))
+        : found.clip.notes;
+    const added: MidiNote[] = targets.map((n) => ({
+      ...n,
+      id: uid('note'),
+      pitch: Math.max(0, Math.min(127, n.pitch + semitones)),
+    }));
+    found.clip.notes = [...found.clip.notes, ...added];
+    this.showToast(`Added interval (${semitones > 0 ? '+' : ''}${semitones} st)`);
   }
 
   setMasterVolumeDb(db: number): void {
@@ -590,12 +802,21 @@ class ProjectStore {
   }
 
   removeTrack(trackId: string): void {
+    const target = this.tracks.find((t) => t.id === trackId);
+    if (!target) return;
     if (this.tracks.length <= 1) {
       this.showToast('Project must keep at least one track');
       return;
     }
     this.pushHistory();
+    // If removing a group, ungroup its children so no tracks are orphaned
+    if (target.type === 'group') {
+      for (const t of this.tracks) {
+        if (t.groupId === trackId) t.groupId = undefined;
+      }
+    }
     this.tracks = this.tracks.filter((t) => t.id !== trackId);
+    this.selectedTrackIds = this.selectedTrackIds.filter((id) => id !== trackId);
     if (this.selectedTrackId === trackId) {
       this.selectedTrackId = this.tracks[0]?.id ?? null;
       this.selectedClipId = null;
@@ -603,10 +824,128 @@ class ProjectStore {
     audioEngine.syncTracks(this.tracks);
   }
 
+  groupSelectedTracks(): Track | null {
+    const candidates = this.tracks.filter(
+      (t) =>
+        t.type !== 'group' &&
+        (this.selectedTrackIds.includes(t.id) || t.id === this.selectedTrackId),
+    );
+    if (candidates.length === 0) return null;
+
+    this.pushHistory();
+    const firstIdx = Math.min(...candidates.map((c) => this.tracks.findIndex((t) => t.id === c.id)));
+    const groupNumber = this.tracks.filter((t) => t.type === 'group').length + 1;
+    const groupColor = candidates[0].color;
+
+    const groupTrack: Track = {
+      id: uid('grp'),
+      name: `Group ${groupNumber}`,
+      type: 'group',
+      color: groupColor,
+      mute: false,
+      solo: false,
+      armed: false,
+      volumeDb: 0,
+      pan: 0,
+      level: 0,
+      clips: [],
+      midiClips: [],
+      effects: [],
+      collapsed: false,
+    };
+
+    const candIds = new Set(candidates.map((c) => c.id));
+    for (const c of candidates) {
+      c.groupId = groupTrack.id;
+    }
+
+    // Reorder so the group header sits right above its children
+    const before: Track[] = [];
+    const grouped: Track[] = [];
+    const after: Track[] = [];
+    this.tracks.forEach((t, i) => {
+      if (candIds.has(t.id)) grouped.push(t);
+      else if (i < firstIdx) before.push(t);
+      else after.push(t);
+    });
+
+    this.tracks = [...before, groupTrack, ...grouped, ...after];
+    this.selectedTrackId = groupTrack.id;
+    this.selectedTrackIds = [groupTrack.id];
+    audioEngine.syncTracks(this.tracks);
+    this.showToast(`Grouped ${candidates.length} track${candidates.length === 1 ? '' : 's'} into ${groupTrack.name}`);
+    return groupTrack;
+  }
+
+  ungroupTrack(groupId?: string): void {
+    const id = groupId ?? this.selectedTrackId;
+    if (!id) return;
+    const grp = this.tracks.find((t) => t.id === id && t.type === 'group');
+    if (!grp) return;
+
+    this.pushHistory();
+    for (const t of this.tracks) {
+      if (t.groupId === id) t.groupId = undefined;
+    }
+    this.tracks = this.tracks.filter((t) => t.id !== id);
+    this.selectedTrackIds = this.selectedTrackIds.filter((tid) => tid !== id);
+    if (this.selectedTrackId === id) {
+      this.selectedTrackId = this.tracks[0]?.id ?? null;
+    }
+    audioEngine.syncTracks(this.tracks);
+    this.showToast(`Ungrouped "${grp.name}"`);
+  }
+
+  toggleGroupCollapsed(groupId: string): void {
+    const grp = this.tracks.find((t) => t.id === groupId && t.type === 'group');
+    if (!grp) return;
+    grp.collapsed = !grp.collapsed;
+  }
+
+  setTrackGroup(trackId: string, groupId: string | undefined): void {
+    const track = this.tracks.find((t) => t.id === trackId);
+    if (!track || track.type === 'group') return;
+    this.pushHistory();
+    track.groupId = groupId || undefined;
+    audioEngine.syncTracks(this.tracks);
+    if (groupId) {
+      const grp = this.tracks.find((g) => g.id === groupId);
+      if (grp) this.showToast(`Routed "${track.name}" → ${grp.name}`);
+    } else {
+      this.showToast(`Routed "${track.name}" → Master`);
+    }
+  }
+
   renameTrack(trackId: string, name: string): void {
     const track = this.tracks.find((t) => t.id === trackId);
     if (!track || !name.trim()) return;
     track.name = name.trim();
+  }
+
+  renameClip(clipId: string, name: string): void {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    for (const track of this.tracks) {
+      const clip = track.clips.find((c) => c.id === clipId);
+      if (clip) {
+        this.pushHistory();
+        clip.name = trimmed;
+        return;
+      }
+    }
+  }
+
+  renameMidiClip(clipId: string, name: string): void {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    for (const track of this.tracks) {
+      const mClip = (track.midiClips ?? []).find((c) => c.id === clipId);
+      if (mClip) {
+        this.pushHistory();
+        mClip.name = trimmed;
+        return;
+      }
+    }
   }
 
   setTrackColor(trackId: string, color: string): void {
@@ -688,25 +1027,60 @@ class ProjectStore {
     audioEngine.syncTracks(this.tracks);
   }
 
-  selectTrack(trackId: string): void {
+  selectTrack(trackId: string, mode: 'single' | 'toggle' | 'range' = 'single'): void {
+    if (mode === 'toggle') {
+      if (this.selectedTrackIds.includes(trackId)) {
+        const next = this.selectedTrackIds.filter((id) => id !== trackId);
+        this.selectedTrackIds = next;
+        if (this.selectedTrackId === trackId) {
+          this.selectedTrackId = next[next.length - 1] ?? null;
+        }
+      } else {
+        this.selectedTrackIds = [...new Set([...this.selectedTrackIds, ...(this.selectedTrackId ? [this.selectedTrackId] : []), trackId])];
+        this.selectedTrackId = trackId;
+      }
+      return;
+    }
+
+    if (mode === 'range' && this.selectedTrackId) {
+      const list = this.visibleTracks;
+      const a = list.findIndex((t) => t.id === this.selectedTrackId);
+      const b = list.findIndex((t) => t.id === trackId);
+      if (a !== -1 && b !== -1) {
+        const lo = Math.min(a, b);
+        const hi = Math.max(a, b);
+        this.selectedTrackIds = list.slice(lo, hi + 1).map((t) => t.id);
+        this.selectedTrackId = trackId;
+        return;
+      }
+    }
+
     this.selectedTrackId = trackId;
+    this.selectedTrackIds = [trackId];
   }
 
   selectClip(trackId: string, clipId: string | null): void {
     this.selectedTrackId = trackId;
     this.selectedClipId = clipId;
+    this.selectedClipIds = clipId ? [clipId] : [];
     if (clipId) {
       this.selectedMidiClipId = null;
+      this.selectedMidiClipIds = [];
       if (this.sidebarOpen) this.sidebarTab = 'inspector';
+    } else {
+      this.selectedMidiClipId = null;
+      this.selectedMidiClipIds = [];
     }
   }
 
   selectMidiClip(trackId: string, midiClipId: string | null, openEditor = false): void {
     this.selectedTrackId = trackId;
     this.selectedMidiClipId = midiClipId;
+    this.selectedMidiClipIds = midiClipId ? [midiClipId] : [];
     this.selectedMidiNoteIds = [];
     if (midiClipId) {
       this.selectedClipId = null;
+      this.selectedClipIds = [];
       if (openEditor) {
         this.bottomPanelTab = 'pianoRoll';
         this.bottomPanelOpen = true;
@@ -1641,11 +2015,36 @@ class ProjectStore {
   }
 
   deleteSelectedClip(): void {
-    if (this.selectedClipId) {
-      this.deleteClip(this.selectedClipId);
-    } else if (this.selectedMidiClipId) {
-      this.deleteMidiClip(this.selectedMidiClipId);
+    const audioIds = new Set(
+      this.selectedClipIds.length > 0
+        ? this.selectedClipIds
+        : this.selectedClipId
+          ? [this.selectedClipId]
+          : [],
+    );
+    const midiIds = new Set(
+      this.selectedMidiClipIds.length > 0
+        ? this.selectedMidiClipIds
+        : this.selectedMidiClipId
+          ? [this.selectedMidiClipId]
+          : [],
+    );
+    if (audioIds.size === 0 && midiIds.size === 0) return;
+    this.pushHistory();
+    for (const track of this.tracks) {
+      if (audioIds.size > 0) {
+        track.clips = track.clips.filter((c) => !audioIds.has(c.id));
+      }
+      if (midiIds.size > 0) {
+        track.midiClips = track.midiClips.filter((c) => !midiIds.has(c.id));
+      }
     }
+    this.selectedClipId = null;
+    this.selectedClipIds = [];
+    this.selectedMidiClipId = null;
+    this.selectedMidiClipIds = [];
+    const total = audioIds.size + midiIds.size;
+    this.showToast(total > 1 ? `Deleted ${total} clips` : 'Clip deleted');
   }
 
   /** Ableton Ctrl+1: narrow grid (finer subdivisions). */

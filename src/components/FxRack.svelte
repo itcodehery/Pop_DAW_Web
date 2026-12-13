@@ -78,6 +78,21 @@
                   aria-label="Toggle Effect"
                 ></button>
                 <span class="fx-name">{fx.name}</span>
+                <svg class="fx-glyph" width="26" height="12" viewBox="0 0 26 12" fill="none" aria-hidden="true">
+                  {#if fx.type === 'eq3'}
+                    <path d="M1 8 Q6 3, 13 6 T25 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                  {:else if fx.type === 'filter'}
+                    <path d="M1 4 H13 Q17 4, 20 8 L25 11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                  {:else if fx.type === 'delay'}
+                    <path d="M3 10 V2 M9 10 V4 M15 10 V6.5 M21 10 V8.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                  {:else if fx.type === 'reverb'}
+                    <path d="M2 10 L4 2 L8 5 L14 7.5 L24 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+                  {:else if fx.type === 'compressor'}
+                    <path d="M2 10 L13 4 L24 2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+                  {:else}
+                    <path d="M1 10 C6 10, 9 2, 13 6 C17 10, 20 2, 25 2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                  {/if}
+                </svg>
               </div>
 
               <div class="fx-actions">
@@ -389,7 +404,7 @@
     align-items: center;
     gap: 8px;
     background: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-sm);
     padding: 8px 10px;
   }
@@ -444,7 +459,7 @@
     line-height: 1.5;
     padding: 14px;
     border-radius: var(--radius-sm);
-    border: 1px dashed var(--border-subtle);
+    border: none;
     background: rgba(255, 255, 255, 0.015);
   }
 
@@ -456,7 +471,7 @@
 
   .fx-card {
     background: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-md);
     overflow: visible;
     transition: opacity 0.15s ease;
@@ -471,7 +486,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 8px 10px;
-    border-bottom: 1px solid var(--border-subtle);
+    border-bottom: none;
   }
 
   .fx-title-row {
@@ -485,7 +500,7 @@
     height: 10px;
     border-radius: 50%;
     background: var(--bg-active);
-    border: 1px solid var(--border-default);
+    border: none;
     transition: background 0.14s ease, box-shadow 0.14s ease;
   }
 
@@ -498,6 +513,12 @@
   .fx-name {
     font-size: 12px;
     font-weight: 600;
+  }
+
+  .fx-glyph {
+    color: var(--text-muted);
+    margin-left: 2px;
+    opacity: 0.85;
   }
 
   .fx-actions {

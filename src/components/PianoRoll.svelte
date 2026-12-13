@@ -2,7 +2,9 @@
   import { onMount } from 'svelte';
   import { project } from '../state/project.svelte';
   import { DRUM_PADS, midiToNoteName, type MidiNote } from '../audio/types';
+  import { isPitchInScale, NOTE_ROOTS, SCALES } from '../audio/scales';
   import CustomSelect from './ui/CustomSelect.svelte';
+  import NumberField from './ui/NumberField.svelte';
 
   const snapOptions = [
     { value: 'off', label: 'Snap: Off' },
@@ -73,6 +75,8 @@
   let scrollY = $state((HIGHEST_PITCH - 72) * ROW_H);
   let foldEnabled = $state(false);
   let showVelocityLane = $state(true);
+  let showInspector = $state(true);
+  let intervalSt = $state(7); // Default fifth (+7 st)
   let drag = $state<NoteDrag>(null);
   let velDragging = $state(false);
   let hoverNoteId = $state<string | null>(null);
@@ -114,6 +118,24 @@
       ? selectedNotes.reduce((sum, n) => sum + n.velocity, 0) / selectedNotes.length
       : 0.85,
   );
+
+  let clipLengthBeats = $derived(
+    activeClip
+      ? Math.round((activeClip.duration / project.beatDurationSeconds) * 100) / 100
+      : 4,
+  );
+
+  let clipLoopBeats = $derived(
+    activeClip ? Math.round((activeClip.loopLengthBeats ?? clipLengthBeats) * 100) / 100 : 4,
+  );
+
+  let notePitchRange = $derived.by(() => {
+    if (!activeClip || activeClip.notes.length === 0) return '—';
+    const target = selectedNotes.length > 0 ? selectedNotes : activeClip.notes;
+    const minP = Math.min(...target.map((n) => n.pitch));
+    const maxP = Math.max(...target.map((n) => n.pitch));
+    return minP === maxP ? midiToNoteName(minP) : `${midiToNoteName(minP)} – ${midiToNoteName(maxP)}`;
+  });
 
   onMount(() => {
     if (!wrapEl) return;
@@ -183,6 +205,9 @@
     const hovId = hoverNoteId;
     const hovPitch = hoverPitch;
     const activeDrag = drag;
+    const sRoot = project.scaleRoot;
+    const sId = project.scaleId;
+    const showScale = project.scaleHighlightEnabled && !isDrumTrack;
     const playheadBeat =
       (project.positionSeconds - clip.startTime) / project.beatDurationSeconds;
 
@@ -195,14 +220,26 @@
     ctx.rect(KEYS_W, RULER_H, width - KEYS_W, height - RULER_H);
     ctx.clip();
 
-    // Row striping
+    // Row striping + Musical Key/Scale highlighting
     for (let idx = 0; idx < rows.length; idx++) {
       const p = rows[idx];
       const y = Math.round(RULER_H + idx * ROW_H - sY);
       if (y + ROW_H < RULER_H || y > height) continue;
 
+      const inScale = showScale && isPitchInScale(p, sRoot, sId);
+      const isRoot = showScale && ((p - sRoot) % 12 + 12) % 12 === 0;
+
       if (hovPitch === p) {
-        ctx.fillStyle = 'rgba(165, 192, 255, 0.06)';
+        ctx.fillStyle = 'rgba(165, 192, 255, 0.1)';
+        ctx.fillRect(KEYS_W, y, width - KEYS_W, ROW_H);
+      } else if (isRoot) {
+        ctx.fillStyle = 'rgba(201, 168, 255, 0.13)';
+        ctx.fillRect(KEYS_W, y, width - KEYS_W, ROW_H);
+      } else if (inScale) {
+        ctx.fillStyle = 'rgba(165, 192, 255, 0.055)';
+        ctx.fillRect(KEYS_W, y, width - KEYS_W, ROW_H);
+      } else if (showScale) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
         ctx.fillRect(KEYS_W, y, width - KEYS_W, ROW_H);
       } else if (isBlackKey(p)) {
         ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
@@ -212,8 +249,9 @@
         ctx.fillRect(KEYS_W, y, width - KEYS_W, ROW_H);
       }
 
-      ctx.strokeStyle =
-        p % 12 === 0
+      ctx.strokeStyle = isRoot
+        ? 'rgba(201, 168, 255, 0.28)'
+        : p % 12 === 0
           ? 'rgba(255, 255, 255, 0.09)'
           : 'rgba(255, 255, 255, 0.04)';
       ctx.lineWidth = 1;
@@ -364,6 +402,8 @@
       const lit = liveNotes.includes(p);
       const isHovRow = hovPitch === p;
       const drumLbl = isDrumTrack ? drumMap.get(p) : undefined;
+      const inScale = showScale && isPitchInScale(p, sRoot, sId);
+      const isRoot = showScale && ((p - sRoot) % 12 + 12) % 12 === 0;
 
       if (drumLbl) {
         ctx.fillStyle = lit ? '#a5c0ff' : isHovRow ? '#393348' : '#2b2637';
@@ -375,26 +415,42 @@
         ctx.font = '500 9px "JetBrains Mono", monospace';
         ctx.fillText(midiToNoteName(p), KEYS_W - 24, y + ROW_H - 6);
       } else if (!black) {
-        ctx.fillStyle = lit ? '#a5c0ff' : isHovRow ? '#f8f4fc' : '#efe9f6';
+        ctx.fillStyle = lit ? '#a5c0ff' : isHovRow ? '#f8f4fc' : isRoot ? '#e8d7ff' : '#efe9f6';
         ctx.fillRect(0, y, KEYS_W - 2, ROW_H - 1);
         ctx.fillStyle = '#2a2536';
         ctx.fillRect(0, y + ROW_H - 1, KEYS_W - 1, 1);
 
-        if (p % 12 === 0 || foldEnabled) {
+        if (isRoot) {
+          ctx.fillStyle = '#c9a8ff';
+          ctx.fillRect(KEYS_W - 7, y + 6, 4, 8);
+        } else if (inScale) {
+          ctx.fillStyle = 'rgba(165, 192, 255, 0.85)';
+          ctx.beginPath();
+          ctx.arc(KEYS_W - 5, y + ROW_H / 2, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        if (p % 12 === 0 || foldEnabled || isRoot) {
           ctx.fillStyle = lit ? '#1e1b26' : '#302b3d';
-          ctx.font = '700 10px "JetBrains Mono", monospace';
-          ctx.fillText(midiToNoteName(p), KEYS_W - 24, y + ROW_H - 6);
+          ctx.font = '700 9.5px "JetBrains Mono", monospace';
+          ctx.fillText(midiToNoteName(p), 5, y + ROW_H - 6);
         }
       } else {
         ctx.fillStyle = '#ddd5eb';
         ctx.fillRect(0, y, KEYS_W - 2, ROW_H);
         const bkW = Math.round((KEYS_W - 2) * 0.64);
-        ctx.fillStyle = lit ? '#a5c0ff' : isHovRow ? '#393348' : '#1f1c28';
+        ctx.fillStyle = lit ? '#a5c0ff' : isHovRow ? '#393348' : isRoot ? '#4f3b6e' : '#1f1c28';
         ctx.beginPath();
         ctx.roundRect(0, y + 1, bkW, ROW_H - 2, [0, 3, 3, 0]);
         ctx.fill();
         ctx.fillStyle = lit ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.08)';
         ctx.fillRect(0, y + 1, bkW - 2, 1);
+        if (isRoot || inScale) {
+          ctx.fillStyle = isRoot ? '#c9a8ff' : 'rgba(165, 192, 255, 0.85)';
+          ctx.beginPath();
+          ctx.arc(bkW - 6, y + ROW_H / 2, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
         if (foldEnabled) {
           ctx.fillStyle = '#ddd5eb';
           ctx.font = '600 9px "JetBrains Mono", monospace';
@@ -971,6 +1027,14 @@
       <div class="tb-group">
         <button
           class="tb-pill"
+          class:active={showInspector}
+          onclick={() => (showInspector = !showInspector)}
+          title="Toggle Clip & Scale Inspector"
+        >
+          Clip
+        </button>
+        <button
+          class="tb-pill"
           class:active={project.pianoRollDrawMode}
           onclick={() => (project.pianoRollDrawMode = !project.pianoRollDrawMode)}
           title="Draw Mode (B) — Hold Ctrl to box-select or multi-select"
@@ -1070,47 +1134,178 @@
       {/if}
     </div>
 
-    <div class="roll-canvas-wrap" bind:this={wrapEl}>
-      <canvas
-        bind:this={canvasEl}
-        class="roll-canvas"
-        style:cursor={cursorStyle}
-        onpointerdown={handlePointerDown}
-        onpointermove={handlePointerMove}
-        onpointerup={handlePointerUp}
-        onpointerleave={() => {
-          if (!drag) {
-            hoverNoteId = null;
-            hoverPitch = null;
-          }
-        }}
-        ondblclick={handleDblClick}
-        oncontextmenu={handleContextMenu}
-        onwheel={handleWheel}
-      ></canvas>
+    <div class="roll-body">
+      {#if showInspector}
+        <aside class="midi-inspector">
+          <!-- Clip section (Image 1) -->
+          <div class="mi-sec">
+            <div class="mi-head">Clip</div>
+            <div class="mi-field-row">
+              <span class="mi-lbl">Length</span>
+              <NumberField
+                value={clipLengthBeats}
+                min={0.5}
+                max={128}
+                step={1}
+                decimals={1}
+                unit="b"
+                compact
+                title="Total clip length in beats"
+                onchange={(v) => project.setMidiClipLengthBeats(activeClip.id, v)}
+              />
+            </div>
+            <div class="mi-btn-row cols-3">
+              <button
+                class="mi-btn mono"
+                onclick={() => project.setMidiClipLengthBeats(activeClip.id, Math.max(1, clipLengthBeats - project.timeSigNumerator))}
+                title="Shorten clip by 1 bar"
+              >
+                -1B
+              </button>
+              <button
+                class="mi-btn mono"
+                onclick={() => project.setMidiClipLengthBeats(activeClip.id, clipLengthBeats + project.timeSigNumerator)}
+                title="Extend clip by 1 bar (loops)"
+              >
+                +1B
+              </button>
+              <button
+                class="mi-btn mono"
+                onclick={() => project.setMidiClipLengthBeats(activeClip.id, clipLengthBeats * 2)}
+                title="Double clip length (loops)"
+              >
+                x2
+              </button>
+            </div>
+            <div class="mi-field-row">
+              <span class="mi-lbl">Loop</span>
+              <NumberField
+                value={clipLoopBeats}
+                min={0.5}
+                max={128}
+                step={1}
+                decimals={1}
+                unit="b"
+                compact
+                title="Single loop cycle length in beats"
+                onchange={(v) => project.setMidiClipLoopLengthBeats(activeClip.id, v)}
+              />
+            </div>
+            <button
+              class="mi-btn full"
+              onclick={() => project.duplicateMidiClip(activeClip.id)}
+              title="Duplicate MIDI clip (Ctrl+D)"
+            >
+              Duplicate Clip
+            </button>
+          </div>
 
-      {#if dragHud}
-        <div
-          class="drag-hud mono"
-          style:left={`${dragHud.x}px`}
-          style:top={`${dragHud.y}px`}
-        >
-          {dragHud.text}
-        </div>
+          <!-- Global Scale readout (controlled in bottom app bar) -->
+          <div class="mi-sec">
+            <div class="mi-head">
+              <span>Scale</span>
+              <span class="mi-global-tag mono">
+                {project.scaleHighlightEnabled
+                  ? `${NOTE_ROOTS[project.scaleRoot]} ${SCALES.find((s) => s.id === project.scaleId)?.label ?? ''}`
+                  : 'Off'}
+              </span>
+            </div>
+          </div>
+
+          <!-- Pitch & Time section (Image 1) -->
+          <div class="mi-sec">
+            <div class="mi-head">Pitch & Time</div>
+            <div class="mi-range mono">{notePitchRange}</div>
+            <button
+              class="mi-btn full accent"
+              onclick={() => project.fitNotesToScale(activeClip.id)}
+              title="Snap selected or all notes into the active Key & Scale"
+            >
+              Fit to Scale
+            </button>
+            <div class="mi-btn-row cols-2">
+              <button
+                class="mi-btn"
+                onclick={() => project.invertMidiNotes(activeClip.id)}
+                title="Mirror note pitches vertically"
+              >
+                Invert
+              </button>
+              <button
+                class="mi-btn"
+                onclick={() => project.reverseMidiNotes(activeClip.id)}
+                title="Reverse note pattern horizontally"
+              >
+                Rev
+              </button>
+            </div>
+            <div class="mi-interval-row">
+              <NumberField
+                value={intervalSt}
+                min={-24}
+                max={24}
+                step={1}
+                unit="st"
+                compact
+                title="Harmony interval in semitones"
+                onchange={(v) => (intervalSt = v)}
+              />
+              <button
+                class="mi-btn"
+                onclick={() => project.addIntervalToNotes(intervalSt, activeClip.id)}
+                title="Stack a copy of selected/all notes by this interval"
+              >
+                + Int
+              </button>
+            </div>
+          </div>
+        </aside>
       {/if}
-    </div>
 
-    {#if showVelocityLane}
-      <div class="vel-lane-wrap">
-        <canvas
-          bind:this={velCanvasEl}
-          class="vel-canvas"
-          onpointerdown={handleVelDown}
-          onpointermove={handleVelMove}
-          onpointerup={handleVelUp}
-        ></canvas>
+      <div class="roll-main">
+        <div class="roll-canvas-wrap" bind:this={wrapEl}>
+          <canvas
+            bind:this={canvasEl}
+            class="roll-canvas"
+            style:cursor={cursorStyle}
+            onpointerdown={handlePointerDown}
+            onpointermove={handlePointerMove}
+            onpointerup={handlePointerUp}
+            onpointerleave={() => {
+              if (!drag) {
+                hoverNoteId = null;
+                hoverPitch = null;
+              }
+            }}
+            ondblclick={handleDblClick}
+            oncontextmenu={handleContextMenu}
+            onwheel={handleWheel}
+          ></canvas>
+
+          {#if dragHud}
+            <div
+              class="drag-hud mono"
+              style:left={`${dragHud.x}px`}
+              style:top={`${dragHud.y}px`}
+            >
+              {dragHud.text}
+            </div>
+          {/if}
+        </div>
+
+        {#if showVelocityLane}
+          <div class="vel-lane-wrap">
+            <canvas
+              bind:this={velCanvasEl}
+              class="vel-canvas"
+              onpointerdown={handleVelDown}
+              onpointermove={handleVelMove}
+              onpointerup={handleVelUp}
+            ></canvas>
+          </div>
+        {/if}
       </div>
-    {/if}
+    </div>
   </div>
 {/if}
 
@@ -1140,6 +1335,181 @@
   .roll-shell {
     width: 100%;
     height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .roll-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 8px;
+  }
+
+  .midi-inspector {
+    width: 196px;
+    flex-shrink: 0;
+    background: var(--bg-panel);
+    border-radius: var(--radius-sm);
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+  }
+
+  .mi-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
+
+  .mi-sec:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  .mi-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+  }
+
+  .mi-global-tag {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--accent-purple);
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  .mi-toggle {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--bg-input);
+    color: var(--text-muted);
+  }
+
+  .mi-toggle.on {
+    background: var(--accent-purple);
+    color: var(--text-inverse);
+  }
+
+  .mi-field-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .mi-field-row :global(.num-field) {
+    width: 96px;
+    height: 24px;
+  }
+
+  .mi-lbl {
+    font-size: 10.5px;
+    color: var(--text-muted);
+  }
+
+  .mi-btn-row {
+    display: grid;
+    gap: 4px;
+  }
+
+  .mi-btn-row.cols-3 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .mi-btn-row.cols-2 {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .mi-btn {
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 6px;
+    background: var(--bg-input);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .mi-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .mi-btn.full {
+    width: 100%;
+  }
+
+  .mi-btn.accent {
+    background: rgba(201, 168, 255, 0.18);
+    color: var(--accent-purple);
+  }
+
+  .mi-btn.accent:hover {
+    background: var(--accent-purple);
+    color: var(--text-inverse);
+  }
+
+  .mi-scale-row {
+    display: flex;
+    gap: 4px;
+  }
+
+  .root-sel {
+    width: 58px;
+    flex-shrink: 0;
+  }
+
+  .scale-sel {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .mi-scale-row :global(.select-trigger) {
+    height: 24px !important;
+    font-size: 10.5px !important;
+    padding: 0 6px !important;
+  }
+
+  .mi-range {
+    background: var(--bg-root);
+    color: var(--accent-amber);
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+    padding: 5px 6px;
+    border-radius: 6px;
+  }
+
+  .mi-interval-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px;
+  }
+
+  .mi-interval-row :global(.num-field) {
+    height: 24px;
+  }
+
+  .roll-main {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 6px;

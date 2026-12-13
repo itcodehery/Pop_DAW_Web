@@ -20,9 +20,9 @@
     defaultValue = 0,
     step = 0.01,
     label = '',
-    size = 34,
+    size = 44,
     bipolar = false,
-    accent = 'var(--accent-blue)',
+    accent = 'var(--knob-needle)',
     formatValue = (v: number) => v.toFixed(1),
     onchange,
   }: Props = $props();
@@ -37,28 +37,7 @@
 
   let norm = $derived(Math.max(0, Math.min(1, (value - min) / (max - min || 1))));
   let angleDeg = $derived(START_DEG + norm * SWEEP_DEG);
-
-  function polarToCartesian(cx: number, cy: number, r: number, deg: number) {
-    const rad = ((deg - 90) * Math.PI) / 180;
-    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
-  }
-
-  function arcPath(cx: number, cy: number, r: number, startAngle: number, endAngle: number) {
-    if (Math.abs(endAngle - startAngle) < 0.5) return '';
-    const s = polarToCartesian(cx, cy, r, startAngle);
-    const e = polarToCartesian(cx, cy, r, endAngle);
-    const largeArc = Math.abs(endAngle - startAngle) > 180 ? 1 : 0;
-    const sweep = endAngle > startAngle ? 1 : 0;
-    return `M ${s.x} ${s.y} A ${r} ${r} 0 ${largeArc} ${sweep} ${e.x} ${e.y}`;
-  }
-
-  let trackArc = $derived(arcPath(20, 20, 15, START_DEG, START_DEG + SWEEP_DEG));
-  let activeArc = $derived(
-    bipolar
-      ? arcPath(20, 20, 15, 0, angleDeg)
-      : arcPath(20, 20, 15, START_DEG, angleDeg),
-  );
-  let pointerPos = $derived(polarToCartesian(20, 20, 10.5, angleDeg));
+  let dialSize = $derived(Math.max(32, Math.round(size * 1.15)));
 
   function handlePointerDown(e: PointerEvent) {
     if (e.button !== 0) return;
@@ -72,7 +51,7 @@
     if (!dragging) return;
     const dy = startY - e.clientY;
     const range = max - min;
-    const scale = e.shiftKey ? 0.0025 : 0.008;
+    const scale = e.shiftKey ? 0.0025 : 0.0075;
     const raw = Math.max(min, Math.min(max, startVal + dy * range * scale));
     const snapped = Math.round(raw / step) * step;
     onchange(Math.max(min, Math.min(max, Number(snapped.toFixed(4)))));
@@ -94,41 +73,27 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="knob-wrap" class:dragging>
+<div class="knob-wrap" class:dragging data-bipolar={bipolar ? '1' : undefined}>
   {#if dragging}
     <div class="knob-tooltip mono">{formatValue(value)}</div>
   {/if}
 
   <div
     class="knob-dial"
-    style:width={`${size}px`}
-    style:height={`${size}px`}
+    style:width={`${dialSize}px`}
+    style:height={`${dialSize}px`}
     onpointerdown={handlePointerDown}
     onpointermove={handlePointerMove}
     onpointerup={handlePointerUp}
     ondblclick={handleDblClick}
     title={`${label ? label + ': ' : ''}${formatValue(value)} (Drag vertically, double-click to reset)`}
   >
-    <svg viewBox="0 0 40 40" width={size} height={size}>
-      <!-- Background dial circle -->
-      <circle cx="20" cy="20" r="12.5" fill="var(--bg-input)" stroke="var(--border-subtle)" stroke-width="1" />
-      <!-- Track arc -->
-      <path d={trackArc} fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="2.4" stroke-linecap="round" />
-      <!-- Active value arc -->
-      {#if activeArc}
-        <path d={activeArc} fill="none" stroke={accent} stroke-width="2.4" stroke-linecap="round" />
-      {/if}
-      <!-- Indicator needle -->
-      <line
-        x1="20"
-        y1="20"
-        x2={pointerPos.x}
-        y2={pointerPos.y}
-        stroke="#f6f1fb"
-        stroke-width="1.8"
-        stroke-linecap="round"
-      />
-    </svg>
+    <div class="knob-body" style:transform={`rotate(${angleDeg}deg)`}>
+      <span
+        class="knob-notch"
+        style:background={accent && !accent.includes('var(--accent-') ? accent : 'var(--knob-needle)'}
+      ></span>
+    </div>
   </div>
 
   {#if label}
@@ -142,7 +107,7 @@
     display: inline-flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
+    gap: 5px;
   }
 
   .knob-dial {
@@ -150,28 +115,57 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    border-radius: 50%;
+  }
+
+  .knob-body {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: var(--knob-body);
+    position: relative;
+    display: flex;
+    justify-content: center;
+    transition: background 0.12s ease;
+    will-change: transform;
+  }
+
+  .knob-dial:hover .knob-body,
+  .knob-wrap.dragging .knob-body {
+    background: var(--knob-body-hover);
+  }
+
+  /* Crisp Neutone single radial indicator notch */
+  .knob-notch {
+    position: absolute;
+    top: 10%;
+    width: 2.5px;
+    height: 28%;
+    border-radius: 1.5px;
+    background: var(--knob-needle);
   }
 
   .knob-label {
     font-size: 10px;
-    color: var(--text-muted);
+    font-weight: 500;
+    color: var(--text-secondary);
     white-space: nowrap;
+    letter-spacing: 0.02em;
   }
 
-  /* Ref 2 high-contrast light floating tooltip */
   .knob-tooltip {
     position: absolute;
-    bottom: calc(100% + 5px);
+    bottom: calc(100% + 6px);
     left: 50%;
     transform: translateX(-50%);
-    background: #f6f1fb;
-    color: #1e1b26;
+    background: var(--text-primary);
+    color: var(--text-inverse);
     font-size: 10px;
     font-weight: 600;
-    padding: 3px 7px;
+    padding: 3px 6px;
     border-radius: 6px;
     white-space: nowrap;
-    box-shadow: var(--shadow-popover);
+    box-shadow: var(--shadow-soft);
     pointer-events: none;
     z-index: 250;
   }

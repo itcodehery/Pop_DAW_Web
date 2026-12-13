@@ -40,6 +40,9 @@ function snapshot(): SerializedProject {
     loopStart: project.loopStart,
     loopEnd: project.loopEnd,
     masterVolumeDb: project.masterVolumeDb,
+    scaleRoot: project.scaleRoot,
+    scaleId: project.scaleId,
+    scaleHighlightEnabled: project.scaleHighlightEnabled,
     tracks,
   };
 }
@@ -138,6 +141,9 @@ function applySerialized(data: SerializedProject): void {
   project.loopStart = data.loopStart;
   project.loopEnd = data.loopEnd;
   project.masterVolumeDb = data.masterVolumeDb;
+  project.scaleRoot = data.scaleRoot ?? 0;
+  project.scaleId = data.scaleId ?? 'major';
+  project.scaleHighlightEnabled = data.scaleHighlightEnabled ?? true;
   project.tracks = data.tracks;
   project.selectedTrackId = data.tracks[0]?.id ?? null;
   project.clearHistory();

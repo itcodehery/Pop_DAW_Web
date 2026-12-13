@@ -12,10 +12,12 @@ export class TrackNode {
   private analyser: AnalyserNode;
   private meterData: Float32Array<ArrayBuffer>;
   private smoothedLevel = 0;
+  private currentDestination: AudioNode;
 
   constructor(id: string, ctx: BaseAudioContext, destination: AudioNode) {
     this.id = id;
     this.ctx = ctx;
+    this.currentDestination = destination;
 
     this.input = ctx.createGain();
     this.effectRack = new EffectRack(ctx);
@@ -31,6 +33,18 @@ export class TrackNode {
     this.volumeGain.connect(this.panner);
     this.panner.connect(this.muteGain);
     this.muteGain.connect(this.analyser);
+    this.analyser.connect(destination);
+  }
+
+  /** Re-route this track's output (e.g., into a Group bus or back to Master). */
+  setDestination(destination: AudioNode): void {
+    if (this.currentDestination === destination) return;
+    try {
+      this.analyser.disconnect(this.currentDestination);
+    } catch {
+      // ignore
+    }
+    this.currentDestination = destination;
     this.analyser.connect(destination);
   }
 

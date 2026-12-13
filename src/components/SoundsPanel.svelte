@@ -244,7 +244,7 @@
     background: var(--bg-root);
     padding: 3px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
+    border: none;
   }
 
   .st-btn {
@@ -285,7 +285,7 @@
     padding: 0 9px;
     border-radius: var(--radius-pill);
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     font-size: 11px;
     color: var(--text-secondary);
   }
@@ -322,12 +322,12 @@
     padding: 8px 9px;
     border-radius: var(--radius-sm);
     background: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
+    border: none;
     transition: border-color 0.12s ease, background 0.12s ease;
   }
 
   .loop-card:hover {
-    border-color: var(--border-default);
+    border-color: transparent;
   }
 
   .loop-card.playing {
@@ -341,7 +341,7 @@
     height: 28px;
     border-radius: 50%;
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -390,7 +390,7 @@
     height: 26px;
     border-radius: 6px;
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -424,7 +424,7 @@
     height: 32px;
     border-radius: var(--radius-sm);
     background: var(--bg-input);
-    border: 1px dashed var(--border-default);
+    border: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;

@@ -54,9 +54,11 @@
   ];
 
   let activeTrack = $derived(project.selectedTrack);
-  let isAudioTrack = $derived(activeTrack?.type === 'audio');
+  let isAudioTrack = $derived(
+    activeTrack?.type === 'audio' || activeTrack?.type === 'group',
+  );
   let inst = $derived(
-    activeTrack && activeTrack.type !== 'audio'
+    activeTrack && activeTrack.type !== 'audio' && activeTrack.type !== 'group'
       ? (activeTrack.instrument ??
           createDefaultInstrument(
             activeTrack.type === 'drums' ? 'drumMachine' : 'polySynth',
@@ -178,20 +180,47 @@
     {#if inst.type === 'polySynth' || inst.type === 'pluckBass'}
       <div class="field-group">
         <span class="label">Waveform</span>
-        <CustomSelect
-          value={inst.waveform}
-          options={waveOptions}
-          compact
-          onchange={(v) =>
-            project.updateTrackInstrument(activeTrack.id, {
-              waveform: v as OscillatorType,
-            })}
-        />
+        <div class="wave-strip" role="group" aria-label="Oscillator Waveform">
+          {#each ['sine', 'triangle', 'sawtooth', 'square'] as wf}
+            <button
+              class="wave-btn"
+              class:active={inst.waveform === wf}
+              onclick={() =>
+                project.updateTrackInstrument(activeTrack.id, {
+                  waveform: wf as OscillatorType,
+                })}
+              title={wf}
+            >
+              <svg width="24" height="14" viewBox="0 0 24 14" fill="none">
+                {#if wf === 'sine'}
+                  <path d="M1 7 C4 1, 8 1, 12 7 C16 13, 20 13, 23 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                {:else if wf === 'triangle'}
+                  <path d="M1 7 L6.5 2 L17.5 12 L23 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                {:else if wf === 'sawtooth'}
+                  <path d="M1 11 L11 2 L11 11 L22 2 L22 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                {:else}
+                  <path d="M1 11 L1 3 L12 3 L12 11 L23 11 L23 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                {/if}
+              </svg>
+            </button>
+          {/each}
+        </div>
       </div>
     {/if}
 
     <div class="card">
-      <div class="card-head">Tone & Envelope</div>
+      <div class="card-head">
+        <span>Tone & Env</span>
+        <svg class="adsr-mini" width="62" height="20" viewBox="0 0 62 20" fill="none" aria-hidden="true">
+          <path
+            d={`M2 18 L${Math.round(4 + Math.min(1, inst.attack / 0.8) * 16)} 3 L${Math.round(22 + Math.min(1, inst.decay / 1.5) * 14)} 10 L42 10 L${Math.round(44 + Math.min(1, inst.release / 1.8) * 16)} 18`}
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </div>
       <div class="knob-grid">
         <RotaryKnob
           label="Cutoff"
@@ -338,7 +367,7 @@
     align-items: center;
     gap: 8px;
     background: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-sm);
     padding: 7px 9px;
   }
@@ -379,6 +408,37 @@
     gap: 5px;
   }
 
+  .wave-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+  }
+
+  .wave-btn {
+    height: 30px;
+    border-radius: 6px;
+    background: var(--bg-input);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .wave-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .wave-btn.active {
+    background: var(--text-primary);
+    color: var(--text-inverse);
+  }
+
+  .adsr-mini {
+    color: var(--text-secondary);
+    opacity: 0.75;
+  }
+
   .label-row {
     display: flex;
     align-items: center;
@@ -396,7 +456,7 @@
 
   .audio-guard {
     background: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-md);
     padding: 16px;
     display: flex;
@@ -435,7 +495,7 @@
     height: 32px;
     border-radius: var(--radius-sm);
     background: var(--bg-input);
-    border: 1px solid var(--border-default);
+    border: none;
     font-size: 11px;
     font-weight: 500;
     color: var(--text-primary);
@@ -443,7 +503,7 @@
 
   .guard-btn:hover {
     background: var(--bg-hover);
-    border-color: var(--border-strong);
+    border-color: transparent;
   }
 
   .guard-btn.primary {
@@ -460,7 +520,7 @@
 
   .card {
     background: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-md);
     padding: 10px;
     display: flex;
@@ -499,7 +559,7 @@
     height: 46px;
     border-radius: var(--radius-sm);
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -510,7 +570,7 @@
 
   .drum-pad:hover {
     background: var(--bg-hover);
-    border-color: var(--border-default);
+    border-color: transparent;
   }
 
   .drum-pad.lit,
@@ -562,7 +622,7 @@
     flex: 0.72;
     margin: 0 -4px;
     z-index: 2;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border: none;
   }
 
   .m-key.lit {
@@ -581,7 +641,7 @@
     align-items: center;
     justify-content: space-between;
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-sm);
     padding: 8px 10px;
   }
@@ -630,7 +690,7 @@
     height: 32px;
     border-radius: var(--radius-sm);
     background: var(--bg-input);
-    border: 1px solid var(--border-default);
+    border: none;
     font-size: 11px;
     font-weight: 500;
     color: var(--text-secondary);
@@ -639,6 +699,6 @@
   .midi-btn:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
-    border-color: var(--border-strong);
+    border-color: transparent;
   }
 </style>

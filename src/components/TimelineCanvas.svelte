@@ -1,12 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { project } from '../state/project.svelte';
-  import type { AudioClip, MidiClip, Track } from '../audio/types';
+  import {
+    getTrackAutomatableParams,
+    type AudioClip,
+    type AutomationPoint,
+    type MidiClip,
+    type Track,
+  } from '../audio/types';
   import Icons from './Icons.svelte';
 
   const RULER_HEIGHT = 30;
-  const ROW_HEIGHT = 84;
-  const CLIP_PAD_Y = 8;
+  const ROW_HEIGHT = 68;
+  const CLIP_PAD_Y = 12;
   const EDGE_HIT_PX = 8;
   const FADE_HANDLE_R = 6;
 
@@ -17,11 +23,28 @@
         type: 'moveClip';
         clipId: string;
         grabOffsetSec: number;
+        anchorStart: number;
+        initialAudio: Map<string, { trackId: string; startTime: number }>;
+        initialMidi: Map<string, { trackId: string; startTime: number }>;
       }
     | {
         type: 'moveMidiClip';
         clipId: string;
         grabOffsetSec: number;
+        anchorStart: number;
+        initialAudio: Map<string, { trackId: string; startTime: number }>;
+        initialMidi: Map<string, { trackId: string; startTime: number }>;
+      }
+    | {
+        type: 'marqueeClips';
+        startX: number;
+        startY: number;
+        curX: number;
+        curY: number;
+        additive: boolean;
+        baseAudio: string[];
+        baseMidi: string[];
+        startSec: number;
       }
     | {
         type: 'trimMidiRight';
@@ -57,6 +80,13 @@
         type: 'loopMove';
         grabOffsetSec: number;
         loopLength: number;
+      }
+    | {
+        type: 'autoPoint';
+        trackId: string;
+        paramId: string;
+        pointId: string;
+        trackIdx: number;
       };
 
   interface ContextMenuState {
@@ -77,9 +107,118 @@
   let dragMode = $state<DragMode>(null);
   let hoverSplit = $state<{ trackIdx: number; sec: number } | null>(null);
   let hoverClipId = $state<string | null>(null);
+  let hoverMidiClipId = $state<string | null>(null);
   let fadeHud = $state<{ x: number; y: number; text: string } | null>(null);
   let isDragOver = $state(false);
   let contextMenu = $state<ContextMenuState | null>(null);
+  let renamingClip = $state<{
+    kind: 'audio' | 'midi';
+    id: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  let renameDraft = $state('');
+  let renameInputEl = $state<HTMLInputElement | null>(null);
+
+  function startRenameClip(kind: 'audio' | 'midi', id: string, x: number, y: number) {
+    let currentName = '';
+    for (const track of project.tracks) {
+      if (kind === 'audio') {
+        const c = track.clips.find((cl) => cl.id === id);
+        if (c) {
+          currentName = c.name;
+          break;
+        }
+      } else {
+        const mc = (track.midiClips ?? []).find((cl) => cl.id === id);
+        if (mc) {
+          currentName = mc.name;
+          break;
+        }
+      }
+    }
+    renameDraft = currentName;
+    renamingClip = { kind, id, x, y };
+    contextMenu = null;
+    queueMicrotask(() => {
+      renameInputEl?.focus();
+      renameInputEl?.select();
+    });
+  }
+
+  function commitRenameClip() {
+    if (!renamingClip) return;
+    if (renamingClip.kind === 'audio') {
+      project.renameClip(renamingClip.id, renameDraft);
+    } else {
+      project.renameMidiClip(renamingClip.id, renameDraft);
+    }
+    renamingClip = null;
+  }
+
+  function cancelRenameClip() {
+    renamingClip = null;
+  }
+
+  // Smooth hover animation state per clip (0 = resting, 1 = hovered)
+  const hoverProgress = new Map<string, number>();
+  let animTick = $state(0);
+  let hoverRafId: number | null = null;
+  let lastAnimTime = 0;
+
+  function ensureHoverAnim() {
+    if (hoverRafId !== null) return;
+    lastAnimTime = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastAnimTime) / 1000));
+      lastAnimTime = now;
+      const activeId =
+        (dragMode !== null && 'clipId' in dragMode ? dragMode.clipId : null) ??
+        hoverClipId ??
+        hoverMidiClipId;
+
+      let moving = false;
+      const speed = 1 / 0.14; // crisp ~140ms transition
+
+      if (activeId && !hoverProgress.has(activeId)) {
+        hoverProgress.set(activeId, 0);
+      }
+
+      for (const [id, cur] of hoverProgress.entries()) {
+        const target = id === activeId ? 1 : 0;
+        if (Math.abs(target - cur) < 0.004) {
+          if (target === 0) hoverProgress.delete(id);
+          else hoverProgress.set(id, 1);
+        } else {
+          const next =
+            target > cur
+              ? Math.min(1, cur + dt * speed * 1.15)
+              : Math.max(0, cur - dt * speed * 0.9);
+          hoverProgress.set(id, next);
+          moving = true;
+        }
+      }
+
+      animTick++;
+      if (moving) {
+        hoverRafId = requestAnimationFrame(step);
+      } else {
+        hoverRafId = null;
+      }
+    };
+    hoverRafId = requestAnimationFrame(step);
+  }
+
+  function easeOutCubic(t: number): number {
+    return 1 - Math.pow(1 - t, 3);
+  }
+
+  $effect(() => {
+    void hoverClipId;
+    void hoverMidiClipId;
+    void dragMode;
+    ensureHoverAnim();
+  });
 
   onMount(() => {
     if (!containerEl) return;
@@ -93,11 +232,13 @@
 
     const closeMenu = () => {
       if (contextMenu) contextMenu = null;
+      if (renamingClip) renamingClip = null;
     };
     window.addEventListener('pointerdown', closeMenu);
     return () => {
       ro.disconnect();
       window.removeEventListener('pointerdown', closeMenu);
+      if (hoverRafId !== null) cancelAnimationFrame(hoverRafId);
     };
   });
 
@@ -117,24 +258,43 @@
     const beatDur = project.beatDurationSeconds;
     const beatsPerBar = project.timeSigNumerator;
     const snapDiv = project.snapDivision;
-    const tracks = project.tracks;
+    const tracks = project.visibleTracks;
     const playheadSec = project.positionSeconds;
     const selectedTrackId = project.selectedTrackId;
     const selectedClipId = project.selectedClipId;
     const selectedMidiClipId = project.selectedMidiClipId;
+    const selAudioSet = new Set(
+      project.selectedClipIds.length > 0
+        ? project.selectedClipIds
+        : selectedClipId
+          ? [selectedClipId]
+          : [],
+    );
+    const selMidiSet = new Set(
+      project.selectedMidiClipIds.length > 0
+        ? project.selectedMidiClipIds
+        : selectedMidiClipId
+          ? [selectedMidiClipId]
+          : [],
+    );
     const hoveredClip = hoverClipId;
+    const hoveredMidiClip = hoverMidiClipId;
+    const activeDrag = dragMode;
+    const isAutoMode = project.automationMode;
+    void animTick;
     const isLooping = project.isLooping;
     const loopStart = project.loopStart;
     const loopEnd = project.loopEnd;
     const sLeft = scrollLeft;
     const sTop = project.scrollTop;
     const splitPreview = hoverSplit;
+    const isLight = project.theme === 'light';
 
     // 1. Background
-    ctx.fillStyle = '#17151d';
+    ctx.fillStyle = isLight ? '#f2f2ef' : '#141416';
     ctx.fillRect(0, 0, width, height);
 
-    // 2. Track lanes & dividers
+    // 2. Track lanes & subtle dividers
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, RULER_HEIGHT, width, height - RULER_HEIGHT);
@@ -145,11 +305,11 @@
       if (y + ROW_HEIGHT < RULER_HEIGHT || y > height) return;
 
       if (track.id === selectedTrackId) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.022)';
+        ctx.fillStyle = isLight ? 'rgba(20, 20, 22, 0.03)' : 'rgba(255, 255, 255, 0.025)';
         ctx.fillRect(0, y, width, ROW_HEIGHT);
       }
 
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.strokeStyle = isLight ? 'rgba(20, 20, 22, 0.06)' : 'rgba(255, 255, 255, 0.05)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, y + ROW_HEIGHT + 0.5);
@@ -167,7 +327,7 @@
     if (gridPx >= 14 && snapDiv < 1) {
       const firstSub = Math.max(0, Math.floor(startSec / gridSec));
       const lastSub = Math.ceil(endSec / gridSec);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.018)';
+      ctx.strokeStyle = isLight ? 'rgba(20, 20, 22, 0.028)' : 'rgba(255, 255, 255, 0.018)';
       ctx.lineWidth = 1;
       for (let s = firstSub; s <= lastSub; s++) {
         const x = Math.round(s * gridSec * pps - sLeft) + 0.5;
@@ -186,8 +346,12 @@
       const isBar = b % beatsPerBar === 0;
 
       ctx.strokeStyle = isBar
-        ? 'rgba(255, 255, 255, 0.095)'
-        : 'rgba(255, 255, 255, 0.036)';
+        ? isLight
+          ? 'rgba(20, 20, 22, 0.11)'
+          : 'rgba(255, 255, 255, 0.1)'
+        : isLight
+          ? 'rgba(20, 20, 22, 0.045)'
+          : 'rgba(255, 255, 255, 0.036)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x, RULER_HEIGHT);
@@ -195,57 +359,98 @@
       ctx.stroke();
     }
 
-    // 4. Audio Clips
+    // 4. Group Bus lane tint + Audio & MIDI Clips
     tracks.forEach((track, i) => {
       const laneY = RULER_HEIGHT + i * ROW_HEIGHT - sTop;
       if (laneY + ROW_HEIGHT < RULER_HEIGHT || laneY > height) return;
+
+      if (track.type === 'group') {
+        ctx.fillStyle = hexToRgba(track.color, 0.045);
+        ctx.fillRect(0, laneY, width, ROW_HEIGHT);
+        ctx.strokeStyle = hexToRgba(track.color, 0.16);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, laneY + ROW_HEIGHT / 2 + 0.5);
+        ctx.lineTo(width, laneY + ROW_HEIGHT / 2 + 0.5);
+        ctx.stroke();
+      }
 
       for (const clip of track.clips) {
         const cx = clip.startTime * pps - sLeft;
         const cw = Math.max(14, clip.duration * pps);
         if (cx + cw < 0 || cx > width) continue;
 
-        const cy = laneY + CLIP_PAD_Y;
-        const ch = ROW_HEIGHT - CLIP_PAD_Y * 2;
-        const isSelected = clip.id === selectedClipId;
+        const baseCy = laneY + CLIP_PAD_Y;
+        const baseCh = ROW_HEIGHT - CLIP_PAD_Y * 2;
+        const isSelected = selAudioSet.has(clip.id);
         const isDisabled = clip.disabled;
+        const rawT = hoverProgress.get(clip.id) ?? 0;
+        const hT = easeOutCubic(rawT);
+        const cy = baseCy;
+        const ch = baseCh;
+        const isHovered = hT > 0.01;
 
-        // Clip rounded body
-        drawRoundedRect(ctx, cx, cy, cw, ch, 10);
-        ctx.fillStyle = isDisabled
-          ? 'rgba(24, 24, 28, 0.55)'
-          : isSelected
-            ? '#2b2637'
-            : '#1f1c28';
-        ctx.fill();
-
-        ctx.save();
-        drawRoundedRect(ctx, cx, cy, cw, ch, 10);
-        ctx.clip();
-
-        // Looped waveform rendering + Ableton loop-seam notches
-        const peaks = clip.peaks;
         const speed = clip.speed || 1;
         const singleCycleDur = Math.max(
           0.05,
           (clip.sourceDuration - clip.offset) / speed,
         );
-        if (peaks.length > 0 && clip.sourceDuration > 0) {
+        const isExtended = clip.duration > singleCycleDur + 0.02;
+        const primaryW = isExtended ? Math.min(cw, Math.max(14, singleCycleDur * pps)) : cw;
+
+        // Clean flat clip fill (minimalist TE style)
+        const clipInkDark = isLightHex(track.color);
+        const clipFg = clipInkDark ? '#141416' : '#ffffff';
+        const clipFgMuted = clipInkDark ? 'rgba(20, 20, 22, 0.52)' : 'rgba(255, 255, 255, 0.55)';
+        const clipBadgeBg = clipInkDark ? 'rgba(20, 20, 22, 0.12)' : 'rgba(255, 255, 255, 0.24)';
+        const clipWaveFg = clipInkDark ? 'rgba(20, 20, 22, 0.76)' : 'rgba(255, 255, 255, 0.88)';
+
+        drawRoundedRect(ctx, cx, cy, cw, ch, 6);
+        ctx.fillStyle = isDisabled
+          ? isLight
+            ? 'rgba(20, 20, 22, 0.14)'
+            : 'rgba(255, 255, 255, 0.1)'
+          : isExtended
+            ? hexToRgba(track.color, 0.25)
+            : track.color;
+        ctx.fill();
+
+        ctx.save();
+        drawRoundedRect(ctx, cx, cy, cw, ch, 6);
+        ctx.clip();
+
+        // Solid primary cycle bar when extended/looped
+        if (!isDisabled && isExtended) {
+          drawRoundedRect(ctx, cx, cy, primaryW, ch, 6);
+          ctx.fillStyle = track.color;
+          ctx.fill();
+        }
+
+        // Looped waveform rendering — smoothly fades IN on hover (no dimming overlay)
+        const peaks = clip.peaks;
+        if (isHovered && peaks.length > 0 && clip.sourceDuration > 0) {
+          ctx.save();
+          ctx.globalAlpha = hT;
+
           const barSpacing = 4;
           const barWidth = 2;
-          const innerPadX = 8;
+          const innerPadX = 10;
           const usableW = Math.max(4, cw - innerPadX * 2);
           const barCount = Math.max(1, Math.floor(usableW / barSpacing));
-          const midY = cy + ch / 2 + 5;
-          const maxAmp = (ch - 26) / 2;
-
-          ctx.fillStyle = isDisabled
-            ? 'rgba(160, 160, 175, 0.22)'
-            : isSelected
-              ? 'rgba(245, 245, 248, 0.92)'
-              : 'rgba(225, 225, 232, 0.58)';
+          const midY = cy + ch / 2;
+          const maxAmp = (ch - 12) / 2;
 
           for (let k = 0; k < barCount; k++) {
+            const bx = cx + innerPadX + k * barSpacing;
+            const inPrimary = !isExtended || bx < cx + primaryW;
+            ctx.fillStyle = isDisabled
+              ? isLight
+                ? 'rgba(20, 20, 22, 0.35)'
+                : 'rgba(255, 255, 255, 0.3)'
+              : inPrimary
+                ? clipWaveFg
+                : hexToRgba(track.color, 0.9);
+
             const localSec = ((innerPadX + k * barSpacing) / cw) * clip.duration;
             const secInCycle = localSec % singleCycleDur;
             const srcSec = clip.offset + secInCycle * speed;
@@ -255,17 +460,19 @@
               0,
               Math.min(peaks.length - 1, Math.floor(srcNorm * (peaks.length - 1))),
             );
-            const amp = Math.max(0.08, peaks[peakIdx] ?? 0.1);
-            const bh = Math.max(3, amp * maxAmp * 2);
-            const bx = cx + innerPadX + k * barSpacing;
+            const amp = Math.max(0.1, peaks[peakIdx] ?? 0.12);
+            const bh = Math.max(3, amp * maxAmp * 2 * (0.45 + 0.55 * hT));
             drawRoundedRect(ctx, bx, midY - bh / 2, barWidth, bh, 1);
             ctx.fill();
           }
+          ctx.restore();
         }
 
-        // Draw subtle Ableton loop-seam notches when audio clip is extended past 1 cycle
-        if (clip.duration > singleCycleDur + 0.02) {
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        // Loop seam notches when audio clip is extended past 1 cycle
+        if (isExtended && isHovered) {
+          ctx.save();
+          ctx.globalAlpha = hT;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
           ctx.lineWidth = 1;
           ctx.setLineDash([3, 3]);
           for (let t = singleCycleDur; t < clip.duration - 0.02; t += singleCycleDur) {
@@ -276,12 +483,13 @@
             ctx.stroke();
           }
           ctx.setLineDash([]);
+          ctx.restore();
         }
 
         // Fade-in visual curve
         if (clip.fadeIn > 0.005) {
           const fw = Math.min(cw, clip.fadeIn * pps);
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+          ctx.fillStyle = 'rgba(18, 14, 28, 0.36)';
           ctx.beginPath();
           ctx.moveTo(cx, cy);
           ctx.lineTo(cx + fw, cy);
@@ -289,8 +497,8 @@
           ctx.closePath();
           ctx.fill();
 
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+          ctx.lineWidth = 1.2;
           ctx.beginPath();
           ctx.moveTo(cx, cy + ch);
           ctx.lineTo(cx + fw, cy);
@@ -300,7 +508,7 @@
         // Fade-out visual curve
         if (clip.fadeOut > 0.005) {
           const fw = Math.min(cw, clip.fadeOut * pps);
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+          ctx.fillStyle = 'rgba(18, 14, 28, 0.36)';
           ctx.beginPath();
           ctx.moveTo(cx + cw, cy);
           ctx.lineTo(cx + cw - fw, cy);
@@ -308,108 +516,165 @@
           ctx.closePath();
           ctx.fill();
 
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+          ctx.lineWidth = 1.2;
           ctx.beginPath();
           ctx.moveTo(cx + cw - fw, cy);
           ctx.lineTo(cx + cw, cy + ch);
           ctx.stroke();
         }
 
-        // Clip color dot & header text
-        ctx.fillStyle = isDisabled ? '#6a6280' : track.color;
-        ctx.beginPath();
-        ctx.arc(cx + 12, cy + 12, 3, 0, Math.PI * 2);
-        ctx.fill();
+        // Icon badge, title & metadata — visible at rest, smoothly fades OUT on hover
+        if (hT < 0.99) {
+          ctx.save();
+          ctx.globalAlpha = 1 - hT;
 
-        const badges: string[] = [];
-        if (clip.reversed) badges.push('REV');
-        if (clip.pitchSemitones !== 0)
-          badges.push(`${clip.pitchSemitones > 0 ? '+' : ''}${clip.pitchSemitones}st`);
-        if (Math.abs(clip.speed - 1) > 0.01) badges.push(`${clip.speed.toFixed(1)}x`);
-        if (isDisabled) badges.push('MUTED');
+          const badges: string[] = [];
+          if (clip.reversed) badges.push('REV');
+          if (clip.pitchSemitones !== 0)
+            badges.push(`${clip.pitchSemitones > 0 ? '+' : ''}${clip.pitchSemitones}st`);
+          if (Math.abs(clip.speed - 1) > 0.01) badges.push(`${clip.speed.toFixed(1)}x`);
+          if (isDisabled) badges.push('MUTED');
+          const titleText =
+            badges.length > 0 ? `${clip.name}  ·  ${badges.join(' ')}` : clip.name;
 
-        const titleText =
-          badges.length > 0 ? `${clip.name}  ·  ${badges.join(' ')}` : clip.name;
+          const labelY = cy + ch / 2;
+          const badgeSize = 20;
+          const badgeX = cx + 9;
+          const badgeY = labelY - badgeSize / 2;
 
-        ctx.fillStyle = isDisabled
-          ? '#857d9a'
-          : isSelected
-            ? '#f6f1fb'
-            : '#b9b0cc';
-        ctx.font = '500 11px "DM Sans", sans-serif';
-        ctx.fillText(titleText, cx + 20, cy + 16, Math.max(16, cw - 28));
+          if (cw > 34) {
+            drawRoundedRect(ctx, badgeX, badgeY, badgeSize, badgeSize, 4);
+            ctx.fillStyle = isDisabled
+              ? 'rgba(255, 255, 255, 0.14)'
+              : clipBadgeBg;
+            ctx.fill();
+
+            ctx.fillStyle = isDisabled ? clipFgMuted : clipFg;
+            const gx = badgeX + (badgeSize - 11.5) / 2;
+            const gy = badgeY + badgeSize / 2;
+            [4, 8.5, 11, 6.5, 3.5].forEach((h, idx) => {
+              ctx.fillRect(gx + idx * 2.5, gy - h / 2, 1.4, h);
+            });
+          }
+
+          ctx.fillStyle = isDisabled ? clipFgMuted : clipFg;
+          ctx.font = '600 11.5px "Space Grotesk", sans-serif';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(
+            titleText,
+            cx + (cw > 34 ? 36 : 9),
+            labelY,
+            Math.max(16, (isExtended ? primaryW : cw) - (cw > 34 ? 46 : 16)),
+          );
+          ctx.textBaseline = 'alphabetic';
+
+          if (isExtended && cw - primaryW > 46) {
+            const cycles = Math.round((clip.duration / singleCycleDur) * 10) / 10;
+            ctx.fillStyle = isDisabled ? clipFgMuted : track.color;
+            ctx.font = '600 10px "IBM Plex Mono", monospace';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(`↻ ${cycles}x`, cx + cw - 44, cy + ch / 2);
+            ctx.textBaseline = 'alphabetic';
+          }
+
+          ctx.restore();
+        }
 
         ctx.restore();
 
-        // Clip outline
-        drawRoundedRect(ctx, cx + 0.5, cy + 0.5, cw - 1, ch - 1, 10);
-        ctx.strokeStyle = isSelected
-          ? '#f6f1fb'
-          : isDisabled
-            ? 'rgba(255, 255, 255, 0.07)'
-            : 'rgba(255, 255, 255, 0.14)';
-        ctx.lineWidth = isSelected ? 1.5 : 1;
-        ctx.stroke();
+        // Clip outline (crisp light ring when selected)
+        if (isSelected) {
+          drawRoundedRect(ctx, cx + 1, cy + 1, cw - 2, ch - 2, 6);
+          ctx.strokeStyle = isLight ? '#141416' : '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
 
-        // Tactile Ableton-style Fade-In & Fade-Out corner markers (visible on hover, selection, or when fade > 0)
-        const showFades =
-          isSelected || hoveredClip === clip.id || clip.fadeIn > 0.005 || clip.fadeOut > 0.005;
-        if (showFades && cw > 32) {
+        // Tactile Ableton-style Fade-In & Fade-Out corner markers
+        const fadeAlpha =
+          isSelected || clip.fadeIn > 0.005 || clip.fadeOut > 0.005 ? 1 : hT;
+        if (fadeAlpha > 0.05 && cw > 32) {
+          ctx.save();
+          ctx.globalAlpha = fadeAlpha;
           const fiX = cx + Math.min(cw - 10, Math.max(8, clip.fadeIn * pps));
           const foX = cx + cw - Math.min(cw - 10, Math.max(8, clip.fadeOut * pps));
           const handleY = cy + 7;
 
-          // Fade-In marker
-          ctx.fillStyle = clip.fadeIn > 0.005 || isSelected ? '#ffffff' : 'rgba(255,255,255,0.65)';
+          ctx.fillStyle = '#ffffff';
           ctx.beginPath();
-          ctx.roundRect(fiX - 4.5, handleY - 4.5, 9, 9, 2.5);
+          ctx.roundRect(fiX - 4, handleY - 4, 8, 8, 2);
           ctx.fill();
           ctx.strokeStyle = '#17151d';
           ctx.lineWidth = 1;
           ctx.stroke();
 
-          // Fade-Out marker
-          ctx.fillStyle = clip.fadeOut > 0.005 || isSelected ? '#ffffff' : 'rgba(255,255,255,0.65)';
+          ctx.fillStyle = '#ffffff';
           ctx.beginPath();
-          ctx.roundRect(foX - 4.5, handleY - 4.5, 9, 9, 2.5);
+          ctx.roundRect(foX - 4, handleY - 4, 8, 8, 2);
           ctx.fill();
           ctx.strokeStyle = '#17151d';
           ctx.lineWidth = 1;
           ctx.stroke();
+          ctx.restore();
         }
       }
 
-      // MIDI Clips with looped mini piano-roll note preview + loop notches
+      // MIDI Clips — clean solid track-colored blocks; notes shown on hover (no title, no dimming)
       for (const mClip of track.midiClips ?? []) {
         const cx = mClip.startTime * pps - sLeft;
         const cw = Math.max(18, mClip.duration * pps);
         if (cx + cw < 0 || cx > width) continue;
 
-        const cy = laneY + CLIP_PAD_Y;
-        const ch = ROW_HEIGHT - CLIP_PAD_Y * 2;
-        const isSelected = mClip.id === selectedMidiClipId;
+        const baseCy = laneY + CLIP_PAD_Y;
+        const baseCh = ROW_HEIGHT - CLIP_PAD_Y * 2;
+        const isSelected = selMidiSet.has(mClip.id);
         const isDisabled = mClip.disabled;
-
-        drawRoundedRect(ctx, cx, cy, cw, ch, 10);
-        ctx.fillStyle = isDisabled
-          ? 'rgba(24, 24, 28, 0.5)'
-          : isSelected
-            ? '#2b2637'
-            : '#231f2d';
-        ctx.fill();
-
-        ctx.save();
-        drawRoundedRect(ctx, cx, cy, cw, ch, 10);
-        ctx.clip();
+        const rawT = hoverProgress.get(mClip.id) ?? 0;
+        const hT = easeOutCubic(rawT);
+        const cy = baseCy;
+        const ch = baseCh;
+        const isHovered = hT > 0.01;
 
         const clipTotalBeats = mClip.duration / beatDur;
         const cycleBeats = Math.max(0.5, mClip.loopLengthBeats ?? clipTotalBeats);
         const cycleSec = cycleBeats * beatDur;
         const numCycles = Math.max(1, Math.ceil(mClip.duration / cycleSec));
+        const isExtended = numCycles > 1;
+        const primaryW = isExtended ? Math.min(cw, Math.max(18, cycleSec * pps)) : cw;
 
-        // Draw mini MIDI note bars repeated across loop cycles
-        if (mClip.notes.length > 0) {
+        const mClipInkDark = isLightHex(track.color);
+        const mClipFg = mClipInkDark ? '#141416' : '#ffffff';
+        const mClipFgMuted = mClipInkDark ? 'rgba(20, 20, 22, 0.52)' : 'rgba(255, 255, 255, 0.55)';
+        const mClipBadgeBg = mClipInkDark ? 'rgba(20, 20, 22, 0.12)' : 'rgba(255, 255, 255, 0.24)';
+        const mClipNoteFg = mClipInkDark ? 'rgba(20, 20, 22, 0.78)' : 'rgba(255, 255, 255, 0.9)';
+        const mClipMetaFg = mClipInkDark ? 'rgba(20, 20, 22, 0.65)' : 'rgba(255, 255, 255, 0.8)';
+
+        drawRoundedRect(ctx, cx, cy, cw, ch, 6);
+        ctx.fillStyle = isDisabled
+          ? isLight
+            ? 'rgba(20, 20, 22, 0.14)'
+            : 'rgba(255, 255, 255, 0.1)'
+          : isExtended
+            ? hexToRgba(track.color, 0.25)
+            : track.color;
+        ctx.fill();
+
+        ctx.save();
+        drawRoundedRect(ctx, cx, cy, cw, ch, 6);
+        ctx.clip();
+
+        if (!isDisabled && isExtended) {
+          drawRoundedRect(ctx, cx, cy, primaryW, ch, 6);
+          ctx.fillStyle = track.color;
+          ctx.fill();
+        }
+
+        // Draw mini MIDI note bars — smoothly fades IN on hover (no dimming overlay)
+        if (isHovered && mClip.notes.length > 0) {
+          ctx.save();
+          ctx.globalAlpha = hT;
+
           let minP = 127;
           let maxP = 0;
           for (const n of mClip.notes) {
@@ -417,27 +682,36 @@
             if (n.pitch > maxP) maxP = n.pitch;
           }
           const spanP = Math.max(12, maxP - minP + 2);
-          const noteAreaTop = cy + 22;
-          const noteAreaH = ch - 28;
-          ctx.fillStyle = isDisabled ? 'rgba(160,160,175,0.25)' : track.color;
+          const noteAreaTop = cy + 6;
+          const noteAreaH = ch - 12;
 
           for (let cyc = 0; cyc < numCycles; cyc++) {
             const cycOffsetPx = cyc * cycleSec * pps;
+            ctx.fillStyle = isDisabled
+              ? isLight
+                ? 'rgba(20, 20, 22, 0.35)'
+                : 'rgba(255, 255, 255, 0.3)'
+              : cyc === 0
+                ? mClipNoteFg
+                : hexToRgba(track.color, 0.92);
             for (const n of mClip.notes) {
               if (n.muted || n.startBeat >= cycleBeats - 0.001) continue;
               const nx = cx + cycOffsetPx + n.startBeat * beatDur * pps;
               const nw = Math.max(3, n.durationBeats * beatDur * pps - 1);
               if (nx > cx + cw) continue;
               const relY = 1 - (n.pitch - minP + 1) / spanP;
-              const ny = noteAreaTop + relY * (noteAreaH - 4);
-              ctx.fillRect(nx, ny, Math.min(nw, cx + cw - nx), 3.5);
+              const ny = noteAreaTop + relY * (noteAreaH - 3.5);
+              drawRoundedRect(ctx, nx, ny, Math.min(nw, cx + cw - nx), 3.5, 1.5);
+              ctx.fill();
             }
           }
+          ctx.restore();
         }
 
-        // Loop seam notches for extended MIDI clips
-        if (numCycles > 1) {
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        if (isExtended && isHovered) {
+          ctx.save();
+          ctx.globalAlpha = hT;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
           ctx.lineWidth = 1;
           ctx.setLineDash([3, 3]);
           for (let cyc = 1; cyc < numCycles; cyc++) {
@@ -448,35 +722,158 @@
             ctx.stroke();
           }
           ctx.setLineDash([]);
+          ctx.restore();
         }
 
-        // MIDI tag & clip title
-        ctx.fillStyle = isDisabled ? '#6a6280' : track.color;
-        ctx.beginPath();
-        ctx.arc(cx + 12, cy + 12, 3, 0, Math.PI * 2);
-        ctx.fill();
+        // Icon badge, title & metadata — visible at rest, smoothly fades OUT on hover
+        if (hT < 0.99) {
+          ctx.save();
+          ctx.globalAlpha = 1 - hT;
 
-        ctx.fillStyle = isDisabled
-          ? '#857d9a'
-          : isSelected
-            ? '#f6f1fb'
-            : '#b9b0cc';
-        ctx.font = '500 11px "DM Sans", sans-serif';
-        const label = isDisabled ? `${mClip.name}  ·  MUTED` : `${mClip.name}  ·  MIDI`;
-        ctx.fillText(label, cx + 20, cy + 16, Math.max(16, cw - 28));
+          const label = isDisabled ? `${mClip.name}  ·  MUTED` : mClip.name;
+          const labelY = cy + ch / 2;
+          const badgeSize = 20;
+          const badgeX = cx + 9;
+          const badgeY = labelY - badgeSize / 2;
+
+          if (cw > 34) {
+            drawRoundedRect(ctx, badgeX, badgeY, badgeSize, badgeSize, 4);
+            ctx.fillStyle = isDisabled
+              ? 'rgba(255, 255, 255, 0.14)'
+              : mClipBadgeBg;
+            ctx.fill();
+
+            ctx.fillStyle = isDisabled ? mClipFgMuted : mClipFg;
+            ctx.fillRect(badgeX + 3.5, badgeY + 5.5, 6.5, 2.2);
+            ctx.fillRect(badgeX + 9, badgeY + 9, 7.5, 2.2);
+            ctx.fillRect(badgeX + 4.5, badgeY + 12.5, 8, 2.2);
+          }
+
+          ctx.fillStyle = isDisabled ? mClipFgMuted : mClipFg;
+          ctx.font = '600 11.5px "Space Grotesk", sans-serif';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(
+            label,
+            cx + (cw > 34 ? 36 : 9),
+            labelY,
+            Math.max(16, (isExtended ? primaryW : cw) - (cw > 34 ? 46 : 16)),
+          );
+          ctx.textBaseline = 'alphabetic';
+
+          if (cw > 105) {
+            const metaText = isExtended
+              ? `${mClip.notes.length}♪  ↻ ${numCycles}x`
+              : `${mClip.notes.length}♪`;
+            ctx.fillStyle = isDisabled
+              ? mClipFgMuted
+              : isExtended
+                ? track.color
+                : mClipMetaFg;
+            ctx.font = '600 10px "IBM Plex Mono", monospace';
+            ctx.textBaseline = 'middle';
+            const tw = ctx.measureText(metaText).width;
+            ctx.fillText(metaText, cx + cw - tw - 11, cy + ch / 2);
+            ctx.textBaseline = 'alphabetic';
+          }
+
+          ctx.restore();
+        }
 
         ctx.restore();
 
-        drawRoundedRect(ctx, cx + 0.5, cy + 0.5, cw - 1, ch - 1, 10);
-        ctx.strokeStyle = isSelected
-          ? '#f6f1fb'
-          : isDisabled
-            ? 'rgba(255, 255, 255, 0.07)'
-            : 'rgba(165, 192, 255, 0.28)';
-        ctx.lineWidth = isSelected ? 1.5 : 1;
-        ctx.stroke();
+        if (isSelected) {
+          drawRoundedRect(ctx, cx + 1, cy + 1, cw - 2, ch - 2, 6);
+          ctx.strokeStyle = isLight ? '#141416' : '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
       }
     });
+
+    // 4.5 Automation Curves Overlay (when Automation Mode is ON)
+    if (isAutoMode) {
+      tracks.forEach((track, i) => {
+        const laneY = RULER_HEIGHT + i * ROW_HEIGHT - sTop;
+        if (laneY + ROW_HEIGHT < RULER_HEIGHT || laneY > height) return;
+
+        // Soft veil over clips so automation envelopes stand out cleanly
+        ctx.fillStyle = 'rgba(18, 15, 26, 0.56)';
+        ctx.fillRect(0, laneY, width, ROW_HEIGHT);
+
+        const paramId = track.activeAutomationParam ?? 'volume';
+        const params = getTrackAutomatableParams(track);
+        const meta = params.find((p) => p.id === paramId) ?? params[0];
+        const pts = track.automations?.[meta.id] ?? [];
+
+        const padY = 8;
+        const innerH = ROW_HEIGHT - padY * 2;
+        const valToY = (val: number) => {
+          const norm = Math.max(0, Math.min(1, (val - meta.min) / (meta.max - meta.min || 1)));
+          return laneY + padY + (1 - norm) * innerH;
+        };
+
+        const defaultY = valToY(meta.defaultValue);
+
+        if (pts.length === 0) {
+          // Flat dashed baseline at current parameter value
+          ctx.strokeStyle = hexToRgba(track.color, 0.55);
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(0, defaultY);
+          ctx.lineTo(width, defaultY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          // Shaded fill under curve
+          ctx.beginPath();
+          const firstX = pts[0].timeSec * pps - sLeft;
+          const firstY = valToY(pts[0].value);
+          ctx.moveTo(0, laneY + ROW_HEIGHT);
+          ctx.lineTo(0, firstY);
+          ctx.lineTo(firstX, firstY);
+          for (const pt of pts) {
+            ctx.lineTo(pt.timeSec * pps - sLeft, valToY(pt.value));
+          }
+          const lastPt = pts[pts.length - 1];
+          ctx.lineTo(width, valToY(lastPt.value));
+          ctx.lineTo(width, laneY + ROW_HEIGHT);
+          ctx.closePath();
+          ctx.fillStyle = hexToRgba(track.color, 0.14);
+          ctx.fill();
+
+          // Crisp envelope line
+          ctx.strokeStyle = track.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(0, firstY);
+          ctx.lineTo(firstX, firstY);
+          for (const pt of pts) {
+            ctx.lineTo(pt.timeSec * pps - sLeft, valToY(pt.value));
+          }
+          ctx.lineTo(width, valToY(lastPt.value));
+          ctx.stroke();
+
+          // Glowing breakpoint dots
+          for (const pt of pts) {
+            const px = pt.timeSec * pps - sLeft;
+            if (px < -10 || px > width + 10) continue;
+            const py = valToY(pt.value);
+            ctx.fillStyle = '#17151d';
+            ctx.beginPath();
+            ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = track.color;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = '#f6f1fb';
+            ctx.beginPath();
+            ctx.arc(px, py, 2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      });
+    }
 
     // Split tool preview guide
     if (splitPreview && project.activeTool === 'split') {
@@ -492,25 +889,49 @@
       ctx.setLineDash([]);
     }
 
+    // Marquee clip selection box
+    if (activeDrag?.type === 'marqueeClips') {
+      const rx = Math.min(activeDrag.startX, activeDrag.curX);
+      const ry = Math.min(activeDrag.startY, activeDrag.curY);
+      const rw = Math.abs(activeDrag.curX - activeDrag.startX);
+      const rh = Math.abs(activeDrag.curY - activeDrag.startY);
+      if (rw > 2 || rh > 2) {
+        ctx.fillStyle = isLight ? 'rgba(47, 102, 243, 0.12)' : 'rgba(92, 141, 255, 0.16)';
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = isLight ? '#2f66f3' : '#5c8dff';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(rx) + 0.5, Math.round(ry) + 0.5, rw, rh);
+      }
+    }
+
     ctx.restore();
 
-    // 5. Top Ruler
-    ctx.fillStyle = '#1e1b26';
+    // 5. Top Ruler (Image 1 minimalist hardware ruler)
+    ctx.fillStyle = isLight ? '#ecece8' : '#1b1b1e';
     ctx.fillRect(0, 0, width, RULER_HEIGHT);
 
     // Draggable Loop Brace (Ableton-style)
     const lx = loopStart * pps - sLeft;
     const lw = Math.max(8, (loopEnd - loopStart) * pps);
     ctx.fillStyle = isLooping
-      ? 'rgba(165, 192, 255, 0.22)'
-      : 'rgba(255, 255, 255, 0.06)';
-    ctx.fillRect(lx, 0, lw, 12);
+      ? isLight
+        ? 'rgba(20, 20, 22, 0.12)'
+        : 'rgba(255, 255, 255, 0.14)'
+      : isLight
+        ? 'rgba(20, 20, 22, 0.04)'
+        : 'rgba(255, 255, 255, 0.05)';
+    ctx.fillRect(lx, 0, lw, 10);
 
-    ctx.fillStyle = isLooping ? '#a5c0ff' : 'rgba(255, 255, 255, 0.22)';
-    ctx.fillRect(lx, 0, lw, 2.5);
-    // Loop brace end markers
-    ctx.fillRect(lx, 0, 3, 12);
-    ctx.fillRect(lx + lw - 3, 0, 3, 12);
+    ctx.fillStyle = isLooping
+      ? isLight
+        ? '#141416'
+        : '#f4f4f1'
+      : isLight
+        ? 'rgba(20, 20, 22, 0.2)'
+        : 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(lx, 0, lw, 2);
+    ctx.fillRect(lx, 0, 2.5, 10);
+    ctx.fillRect(lx + lw - 2.5, 0, 2.5, 10);
 
     // Ruler ticks & bar numbers
     for (let b = firstBeat; b <= lastBeat; b++) {
@@ -519,8 +940,12 @@
       const isBar = b % beatsPerBar === 0;
 
       ctx.strokeStyle = isBar
-        ? 'rgba(255, 255, 255, 0.24)'
-        : 'rgba(255, 255, 255, 0.08)';
+        ? isLight
+          ? 'rgba(20, 20, 22, 0.45)'
+          : 'rgba(255, 255, 255, 0.28)'
+        : isLight
+          ? 'rgba(20, 20, 22, 0.18)'
+          : 'rgba(255, 255, 255, 0.09)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x, isBar ? 12 : 22);
@@ -529,13 +954,13 @@
 
       if (isBar) {
         const barNum = Math.floor(b / beatsPerBar) + 1;
-        ctx.fillStyle = '#b9b0cc';
-        ctx.font = '500 11px "JetBrains Mono", monospace';
-        ctx.fillText(String(barNum), x + 5, 23);
+        ctx.fillStyle = isLight ? '#141416' : '#d4d4d8';
+        ctx.font = '500 10.5px "IBM Plex Mono", monospace';
+        ctx.fillText(String(barNum), x + 5, 22);
       }
     }
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.strokeStyle = isLight ? 'rgba(20, 20, 22, 0.12)' : 'rgba(255, 255, 255, 0.08)';
     ctx.beginPath();
     ctx.moveTo(0, RULER_HEIGHT - 0.5);
     ctx.lineTo(width, RULER_HEIGHT - 0.5);
@@ -544,18 +969,37 @@
     // 6. Playhead
     const px = Math.round(playheadSec * pps - sLeft) + 0.5;
     if (px >= -10 && px <= width + 10) {
-      ctx.strokeStyle = '#ffffff';
+      const phColor = isLight ? '#141416' : '#f4f4f1';
+      ctx.strokeStyle = phColor;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(px, RULER_HEIGHT - 8);
       ctx.lineTo(px, height);
       ctx.stroke();
 
-      ctx.fillStyle = '#ffffff';
-      drawRoundedRect(ctx, px - 5.5, RULER_HEIGHT - 14, 11, 12, 4);
+      ctx.fillStyle = phColor;
+      drawRoundedRect(ctx, px - 5, RULER_HEIGHT - 12, 10, 10, 2);
       ctx.fill();
     }
   });
+
+  function isLightHex(hex: string): boolean {
+    const clean = hex.replace('#', '');
+    if (clean.length !== 6) return false;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.56;
+  }
+
+  function hexToRgba(hex: string, alpha: number): string {
+    const clean = hex.replace('#', '');
+    if (clean.length !== 6) return `rgba(165, 192, 255, ${alpha})`;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
 
   function drawRoundedRect(
     ctx: CanvasRenderingContext2D,
@@ -599,7 +1043,7 @@
   } | null {
     if (y <= RULER_HEIGHT) return null;
     const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
-    const track = project.tracks[trackIdx];
+    const track = project.visibleTracks[trackIdx];
     if (!track) return null;
 
     const pps = project.pixelsPerSecond;
@@ -646,7 +1090,7 @@
   ): { track: Track; clip: MidiClip; rightEdge: boolean } | null {
     if (y <= RULER_HEIGHT) return null;
     const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
-    const track = project.tracks[trackIdx];
+    const track = project.visibleTracks[trackIdx];
     if (!track) return null;
 
     const pps = project.pixelsPerSecond;
@@ -682,7 +1126,7 @@
     if (audioHit) return;
 
     const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
-    const track = project.tracks[trackIdx];
+    const track = project.visibleTracks[trackIdx];
     if (track && (track.type === 'instrument' || track.type === 'drums')) {
       project.createMidiClip(track.id, sec, 2);
     }
@@ -696,6 +1140,53 @@
     if (Math.abs(x - rx) <= 7) return 'loopEnd';
     if (x > lx + 7 && x < rx - 7) return 'loopMove';
     return null;
+  }
+
+  function getSelectedAudioIds(): string[] {
+    if (project.selectedClipIds.length > 0) return [...project.selectedClipIds];
+    return project.selectedClipId ? [project.selectedClipId] : [];
+  }
+
+  function getSelectedMidiIds(): string[] {
+    if (project.selectedMidiClipIds.length > 0) return [...project.selectedMidiClipIds];
+    return project.selectedMidiClipId ? [project.selectedMidiClipId] : [];
+  }
+
+  function toggleAudioClipSelection(trackId: string, clipId: string) {
+    const cur = getSelectedAudioIds();
+    const idx = cur.indexOf(clipId);
+    const next = idx >= 0 ? cur.filter((id) => id !== clipId) : [...cur, clipId];
+    project.selectedClipIds = next;
+    project.selectedClipId = next.length > 0 ? next[next.length - 1] : null;
+    project.selectedTrackId = trackId;
+  }
+
+  function toggleMidiClipSelection(trackId: string, clipId: string) {
+    const cur = getSelectedMidiIds();
+    const idx = cur.indexOf(clipId);
+    const next = idx >= 0 ? cur.filter((id) => id !== clipId) : [...cur, clipId];
+    project.selectedMidiClipIds = next;
+    project.selectedMidiClipId = next.length > 0 ? next[next.length - 1] : null;
+    project.selectedTrackId = trackId;
+  }
+
+  function captureSelectedClipStarts(): {
+    initialAudio: Map<string, { trackId: string; startTime: number }>;
+    initialMidi: Map<string, { trackId: string; startTime: number }>;
+  } {
+    const audioSet = new Set(getSelectedAudioIds());
+    const midiSet = new Set(getSelectedMidiIds());
+    const initialAudio = new Map<string, { trackId: string; startTime: number }>();
+    const initialMidi = new Map<string, { trackId: string; startTime: number }>();
+    for (const track of project.tracks) {
+      for (const c of track.clips) {
+        if (audioSet.has(c.id)) initialAudio.set(c.id, { trackId: track.id, startTime: c.startTime });
+      }
+      for (const mc of track.midiClips ?? []) {
+        if (midiSet.has(mc.id)) initialMidi.set(mc.id, { trackId: track.id, startTime: mc.startTime });
+      }
+    }
+    return { initialAudio, initialMidi };
   }
 
   function handlePointerDown(e: PointerEvent) {
@@ -724,33 +1215,94 @@
       return;
     }
 
+    // 1.5 Automation Mode pointer handling
+    if (project.automationMode && y > RULER_HEIGHT) {
+      const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
+      const track = project.visibleTracks[trackIdx];
+      if (!track) return;
+      project.selectTrack(track.id, 'single');
+
+      const paramId = track.activeAutomationParam ?? 'volume';
+      const params = getTrackAutomatableParams(track);
+      const meta = params.find((p) => p.id === paramId) ?? params[0];
+      const laneY = RULER_HEIGHT + trackIdx * ROW_HEIGHT - project.scrollTop;
+      const padY = 8;
+      const innerH = ROW_HEIGHT - padY * 2;
+      const valToY = (v: number) =>
+        laneY + padY + (1 - Math.max(0, Math.min(1, (v - meta.min) / (meta.max - meta.min || 1)))) * innerH;
+      const yToVal = (py: number) => {
+        const norm = Math.max(0, Math.min(1, 1 - (py - (laneY + padY)) / innerH));
+        return meta.min + norm * (meta.max - meta.min);
+      };
+
+      const pts = track.automations?.[meta.id] ?? [];
+      const hitPt = pts.find((pt) => {
+        const px = pt.timeSec * project.pixelsPerSecond - scrollLeft;
+        const py = valToY(pt.value);
+        return Math.hypot(x - px, y - py) <= 9;
+      });
+
+      if (hitPt) {
+        project.pushHistory();
+        dragMode = {
+          type: 'autoPoint',
+          trackId: track.id,
+          paramId: meta.id,
+          pointId: hitPt.id,
+          trackIdx,
+        };
+        fadeHud = { x: x + 10, y: Math.max(RULER_HEIGHT + 6, y - 24), text: `${meta.label}: ${meta.format(hitPt.value)}` };
+      } else {
+        const tSec = maybeSnap(sec, e.altKey);
+        const val = yToVal(y);
+        const created = project.addAutomationPoint(track.id, meta.id, tSec, val);
+        if (created) {
+          dragMode = {
+            type: 'autoPoint',
+            trackId: track.id,
+            paramId: meta.id,
+            pointId: created.id,
+            trackIdx,
+          };
+          fadeHud = { x: x + 10, y: Math.max(RULER_HEIGHT + 6, y - 24), text: `${meta.label}: ${meta.format(val)}` };
+        }
+      }
+      canvasEl.setPointerCapture(e.pointerId);
+      return;
+    }
+
     // 2. Track / Clip hit test
+    const toggleMod = e.ctrlKey || e.metaKey || e.shiftKey;
     const midiHit = hitTestMidiClip(x, y);
     if (midiHit) {
-      project.selectMidiClip(midiHit.track.id, midiHit.clip.id, false);
       if (midiHit.rightEdge) {
+        project.selectMidiClip(midiHit.track.id, midiHit.clip.id, false);
         project.pushHistory();
         dragMode = {
           type: 'trimMidiRight',
           clipId: midiHit.clip.id,
           clipStart: midiHit.clip.startTime,
         };
+      } else if (toggleMod) {
+        toggleMidiClipSelection(midiHit.track.id, midiHit.clip.id);
+        return;
       } else {
-        let activeId = midiHit.clip.id;
-        if (e.ctrlKey || e.metaKey) {
-          const copy = project.duplicateMidiClip(
-            midiHit.clip.id,
-            midiHit.clip.startTime,
-            midiHit.track.id,
-          );
-          if (copy) activeId = copy.id;
+        const curMidi = getSelectedMidiIds();
+        if (!curMidi.includes(midiHit.clip.id)) {
+          project.selectMidiClip(midiHit.track.id, midiHit.clip.id, false);
         } else {
-          project.pushHistory();
+          project.selectedTrackId = midiHit.track.id;
+          project.selectedMidiClipId = midiHit.clip.id;
         }
+        project.pushHistory();
+        const { initialAudio, initialMidi } = captureSelectedClipStarts();
         dragMode = {
           type: 'moveMidiClip',
-          clipId: activeId,
+          clipId: midiHit.clip.id,
           grabOffsetSec: sec - midiHit.clip.startTime,
+          anchorStart: midiHit.clip.startTime,
+          initialAudio,
+          initialMidi,
         };
       }
       canvasEl.setPointerCapture(e.pointerId);
@@ -759,11 +1311,19 @@
 
     const hit = hitTestClip(x, y);
     if (!hit) {
-      const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
-      const track = project.tracks[trackIdx];
-      if (track) project.selectClip(track.id, null);
-      // Clicking empty timeline also places playhead like Ableton Arrangement
-      project.seek(maybeSnap(sec, e.altKey));
+      // Start marquee clip selection; if user barely drags (<4px), pointerup seeks playhead
+      dragMode = {
+        type: 'marqueeClips',
+        startX: x,
+        startY: y,
+        curX: x,
+        curY: y,
+        additive: toggleMod,
+        baseAudio: toggleMod ? getSelectedAudioIds() : [],
+        baseMidi: toggleMod ? getSelectedMidiIds() : [],
+        startSec: maybeSnap(sec, e.altKey),
+      };
+      canvasEl.setPointerCapture(e.pointerId);
       return;
     }
 
@@ -774,12 +1334,12 @@
       return;
     }
 
-    project.selectClip(hit.track.id, hit.clip.id);
-
     if (hit.zone === 'fadeIn') {
+      project.selectClip(hit.track.id, hit.clip.id);
       project.pushHistory();
       dragMode = { type: 'fadeIn', clipId: hit.clip.id, clipStart: hit.clip.startTime };
     } else if (hit.zone === 'fadeOut') {
+      project.selectClip(hit.track.id, hit.clip.id);
       project.pushHistory();
       dragMode = {
         type: 'fadeOut',
@@ -787,28 +1347,37 @@
         clipEnd: hit.clip.startTime + hit.clip.duration,
       };
     } else if (hit.zone === 'leftEdge') {
+      project.selectClip(hit.track.id, hit.clip.id);
       project.pushHistory();
       dragMode = { type: 'trimLeft', clipId: hit.clip.id };
     } else if (hit.zone === 'rightEdge') {
+      project.selectClip(hit.track.id, hit.clip.id);
       project.pushHistory();
       dragMode = {
         type: 'trimRight',
         clipId: hit.clip.id,
         clipStart: hit.clip.startTime,
       };
+    } else if (toggleMod) {
+      toggleAudioClipSelection(hit.track.id, hit.clip.id);
+      return;
     } else {
-      // Body drag: Ctrl+Drag (Ableton style) duplicates the clip on the fly
-      let activeClipId = hit.clip.id;
-      if (e.ctrlKey || e.metaKey) {
-        const copy = project.duplicateClip(hit.clip.id, hit.clip.startTime, hit.track.id);
-        if (copy) activeClipId = copy.id;
+      const curAudio = getSelectedAudioIds();
+      if (!curAudio.includes(hit.clip.id)) {
+        project.selectClip(hit.track.id, hit.clip.id);
       } else {
-        project.pushHistory();
+        project.selectedTrackId = hit.track.id;
+        project.selectedClipId = hit.clip.id;
       }
+      project.pushHistory();
+      const { initialAudio, initialMidi } = captureSelectedClipStarts();
       dragMode = {
         type: 'moveClip',
-        clipId: activeClipId,
+        clipId: hit.clip.id,
         grabOffsetSec: sec - hit.clip.startTime,
+        anchorStart: hit.clip.startTime,
+        initialAudio,
+        initialMidi,
       };
     }
 
@@ -834,7 +1403,9 @@
       }
 
       const hit = hitTestClip(x, y);
+      const midiHit = !hit ? hitTestMidiClip(x, y) : null;
       hoverClipId = hit?.clip.id ?? null;
+      hoverMidiClipId = midiHit?.clip.id ?? null;
       if (project.activeTool === 'split' && hit) {
         cursorStyle = 'col-resize';
         hoverSplit = { trackIdx: hit.trackIdx, sec: maybeSnap(sec, e.altKey) };
@@ -843,7 +1414,6 @@
       hoverSplit = null;
 
       if (!hit) {
-        const midiHit = hitTestMidiClip(x, y);
         cursorStyle = midiHit
           ? midiHit.rightEdge
             ? 'ew-resize'
@@ -883,20 +1453,70 @@
         project.setLoopRange(nextStart, nextStart + dragMode.loopLength);
         break;
       }
+      case 'marqueeClips': {
+        cursorStyle = 'crosshair';
+        const curX = x;
+        const curY = Math.max(RULER_HEIGHT, y);
+        dragMode = { ...dragMode, curX, curY };
+        const rx1 = Math.min(dragMode.startX, curX);
+        const rx2 = Math.max(dragMode.startX, curX);
+        const ry1 = Math.min(dragMode.startY, curY);
+        const ry2 = Math.max(dragMode.startY, curY);
+
+        if (rx2 - rx1 > 3 || ry2 - ry1 > 3) {
+          const pps = project.pixelsPerSecond;
+          const nextAudio = new Set<string>(dragMode.baseAudio);
+          const nextMidi = new Set<string>(dragMode.baseMidi);
+          project.visibleTracks.forEach((track, i) => {
+            const laneY = RULER_HEIGHT + i * ROW_HEIGHT - project.scrollTop;
+            const cy1 = laneY + CLIP_PAD_Y;
+            const cy2 = laneY + ROW_HEIGHT - CLIP_PAD_Y;
+            if (cy2 < ry1 || cy1 > ry2) return;
+            for (const c of track.clips) {
+              const cx1 = c.startTime * pps - scrollLeft;
+              const cx2 = cx1 + Math.max(14, c.duration * pps);
+              if (cx2 >= rx1 && cx1 <= rx2) nextAudio.add(c.id);
+            }
+            for (const mc of track.midiClips ?? []) {
+              const cx1 = mc.startTime * pps - scrollLeft;
+              const cx2 = cx1 + Math.max(18, mc.duration * pps);
+              if (cx2 >= rx1 && cx1 <= rx2) nextMidi.add(mc.id);
+            }
+          });
+          const aArr = [...nextAudio];
+          const mArr = [...nextMidi];
+          project.selectedClipIds = aArr;
+          project.selectedClipId = aArr.length > 0 ? aArr[aArr.length - 1] : null;
+          project.selectedMidiClipIds = mArr;
+          project.selectedMidiClipId = mArr.length > 0 ? mArr[mArr.length - 1] : null;
+        }
+        break;
+      }
       case 'moveClip': {
         cursorStyle = 'grabbing';
         const rawStart = Math.max(0, sec - dragMode.grabOffsetSec);
         const nextStart = maybeSnap(rawStart, bypassSnap);
-        const trackIdx = Math.max(
-          0,
-          Math.min(
-            project.tracks.length - 1,
-            Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT),
-          ),
-        );
-        const targetTrack = project.tracks[trackIdx];
-        if (targetTrack) {
-          project.moveClip(dragMode.clipId, targetTrack.id, nextStart);
+        const totalSel = dragMode.initialAudio.size + dragMode.initialMidi.size;
+        if (totalSel > 1) {
+          const deltaSec = nextStart - dragMode.anchorStart;
+          for (const [id, info] of dragMode.initialAudio) {
+            project.moveClip(id, info.trackId, Math.max(0, info.startTime + deltaSec));
+          }
+          for (const [id, info] of dragMode.initialMidi) {
+            project.moveMidiClip(id, info.trackId, Math.max(0, info.startTime + deltaSec));
+          }
+        } else {
+          const trackIdx = Math.max(
+            0,
+            Math.min(
+              project.visibleTracks.length - 1,
+              Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT),
+            ),
+          );
+          const targetTrack = project.visibleTracks[trackIdx];
+          if (targetTrack) {
+            project.moveClip(dragMode.clipId, targetTrack.id, nextStart);
+          }
         }
         break;
       }
@@ -904,16 +1524,27 @@
         cursorStyle = 'grabbing';
         const rawStart = Math.max(0, sec - dragMode.grabOffsetSec);
         const nextStart = maybeSnap(rawStart, bypassSnap);
-        const trackIdx = Math.max(
-          0,
-          Math.min(
-            project.tracks.length - 1,
-            Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT),
-          ),
-        );
-        const targetTrack = project.tracks[trackIdx];
-        if (targetTrack) {
-          project.moveMidiClip(dragMode.clipId, targetTrack.id, nextStart);
+        const totalSel = dragMode.initialAudio.size + dragMode.initialMidi.size;
+        if (totalSel > 1) {
+          const deltaSec = nextStart - dragMode.anchorStart;
+          for (const [id, info] of dragMode.initialAudio) {
+            project.moveClip(id, info.trackId, Math.max(0, info.startTime + deltaSec));
+          }
+          for (const [id, info] of dragMode.initialMidi) {
+            project.moveMidiClip(id, info.trackId, Math.max(0, info.startTime + deltaSec));
+          }
+        } else {
+          const trackIdx = Math.max(
+            0,
+            Math.min(
+              project.visibleTracks.length - 1,
+              Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT),
+            ),
+          );
+          const targetTrack = project.visibleTracks[trackIdx];
+          if (targetTrack) {
+            project.moveMidiClip(dragMode.clipId, targetTrack.id, nextStart);
+          }
         }
         break;
       }
@@ -944,11 +1575,42 @@
         fadeHud = { x: x - 90, y: Math.max(RULER_HEIGHT + 6, y - 24), text: `Fade Out: ${val.toFixed(2)}s` };
         break;
       }
+      case 'autoPoint': {
+        const track = project.tracks.find((t) => t.id === dragMode!.trackId);
+        if (!track) break;
+        const params = getTrackAutomatableParams(track);
+        const meta = params.find((p) => p.id === dragMode!.paramId) ?? params[0];
+        const laneY = RULER_HEIGHT + dragMode.trackIdx * ROW_HEIGHT - project.scrollTop;
+        const padY = 8;
+        const innerH = ROW_HEIGHT - padY * 2;
+        const norm = Math.max(0, Math.min(1, 1 - (y - (laneY + padY)) / innerH));
+        const val = meta.min + norm * (meta.max - meta.min);
+        const tSec = maybeSnap(sec, bypassSnap);
+        project.updateAutomationPoint(dragMode.trackId, dragMode.paramId, dragMode.pointId, tSec, val);
+        fadeHud = { x: x + 10, y: Math.max(RULER_HEIGHT + 6, y - 24), text: `${meta.label}: ${meta.format(val)}` };
+        break;
+      }
     }
   }
 
   function handlePointerUp(e: PointerEvent) {
     if (dragMode && canvasEl) {
+      if (dragMode.type === 'marqueeClips') {
+        const dx = Math.abs(dragMode.curX - dragMode.startX);
+        const dy = Math.abs(dragMode.curY - dragMode.startY);
+        if (dx < 4 && dy < 4) {
+          if (!dragMode.additive) {
+            project.selectedClipIds = [];
+            project.selectedClipId = null;
+            project.selectedMidiClipIds = [];
+            project.selectedMidiClipId = null;
+          }
+          const trackIdx = Math.floor((dragMode.startY - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
+          const track = project.visibleTracks[trackIdx];
+          if (track) project.selectedTrackId = track.id;
+          project.seek(dragMode.startSec);
+        }
+      }
       dragMode = null;
       fadeHud = null;
       cursorStyle = 'default';
@@ -964,6 +1626,31 @@
     e.preventDefault();
     if (!canvasEl) return;
     const { x, y, sec } = getPointerCoords(e);
+
+    // Right-clicking an automation breakpoint deletes it
+    if (project.automationMode && y > RULER_HEIGHT) {
+      const trackIdx = Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT);
+      const track = project.visibleTracks[trackIdx];
+      if (track) {
+        const paramId = track.activeAutomationParam ?? 'volume';
+        const params = getTrackAutomatableParams(track);
+        const meta = params.find((p) => p.id === paramId) ?? params[0];
+        const laneY = RULER_HEIGHT + trackIdx * ROW_HEIGHT - project.scrollTop;
+        const padY = 8;
+        const innerH = ROW_HEIGHT - padY * 2;
+        const pts = track.automations?.[meta.id] ?? [];
+        const hitPt = pts.find((pt) => {
+          const px = pt.timeSec * project.pixelsPerSecond - scrollLeft;
+          const py =
+            laneY + padY + (1 - Math.max(0, Math.min(1, (pt.value - meta.min) / (meta.max - meta.min || 1)))) * innerH;
+          return Math.hypot(x - px, y - py) <= 10;
+        });
+        if (hitPt) {
+          project.deleteAutomationPoint(track.id, meta.id, hitPt.id);
+          return;
+        }
+      }
+    }
     const midiHit = hitTestMidiClip(x, y);
     if (midiHit) {
       project.selectMidiClip(midiHit.track.id, midiHit.clip.id, false);
@@ -986,11 +1673,11 @@
     const trackIdx = Math.max(
       0,
       Math.min(
-        project.tracks.length - 1,
+        project.visibleTracks.length - 1,
         Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT),
       ),
     );
-    const clickedTrack = project.tracks[trackIdx] ?? null;
+    const clickedTrack = project.visibleTracks[trackIdx] ?? null;
 
     contextMenu = {
       x: e.clientX,
@@ -1016,7 +1703,7 @@
     } else {
       const maxScrollY = Math.max(
         0,
-        project.tracks.length * ROW_HEIGHT - (height - RULER_HEIGHT),
+        project.visibleTracks.length * ROW_HEIGHT - (height - RULER_HEIGHT),
       );
       project.scrollTop = Math.max(0, Math.min(maxScrollY, project.scrollTop + e.deltaY));
     }
@@ -1043,11 +1730,11 @@
     const trackIndex = Math.max(
       0,
       Math.min(
-        project.tracks.length - 1,
+        project.visibleTracks.length - 1,
         Math.floor((y - RULER_HEIGHT + project.scrollTop) / ROW_HEIGHT),
       ),
     );
-    const targetTrack = project.tracks[trackIndex];
+    const targetTrack = project.visibleTracks[trackIndex];
 
     for (const file of Array.from(e.dataTransfer.files)) {
       if (file.type.startsWith('audio/') || /\.(wav|mp3|ogg|flac|m4a)$/i.test(file.name)) {
@@ -1076,6 +1763,7 @@
     onpointerleave={() => {
       hoverSplit = null;
       hoverClipId = null;
+      hoverMidiClipId = null;
     }}
     ondblclick={handleDblClick}
     oncontextmenu={handleContextMenu}
@@ -1117,6 +1805,33 @@
     </button>
   </div>
 
+  {#if renamingClip}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="rename-popover"
+      style:left={`${Math.min(renamingClip.x, width + 180)}px`}
+      style:top={`${Math.max(40, renamingClip.y - 12)}px`}
+      onpointerdown={(e) => e.stopPropagation()}
+    >
+      <label class="rename-label" for="clip-rename-input">Rename Clip</label>
+      <div class="rename-row">
+        <input
+          id="clip-rename-input"
+          bind:this={renameInputEl}
+          class="rename-input"
+          type="text"
+          bind:value={renameDraft}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') commitRenameClip();
+            else if (e.key === 'Escape') cancelRenameClip();
+          }}
+        />
+        <button class="rename-btn primary" onclick={commitRenameClip}>Save</button>
+        <button class="rename-btn" onclick={cancelRenameClip}>Cancel</button>
+      </div>
+    </div>
+  {/if}
+
   <!-- Ableton-style Clip Context Menu -->
   {#if contextMenu}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1129,6 +1844,15 @@
       {#if contextMenu.clipId}
         {@const cid = contextMenu.clipId}
         {@const timeAtClick = contextMenu.timeSec}
+        {@const menuX = contextMenu.x}
+        {@const menuY = contextMenu.y}
+        <button
+          class="ctx-item"
+          onclick={() => startRenameClip('audio', cid, menuX, menuY)}
+        >
+          <span>Rename</span>
+        </button>
+        <div class="ctx-sep"></div>
         <button
           class="ctx-item"
           onclick={() => {
@@ -1216,6 +1940,8 @@
       {:else if contextMenu.midiClipId}
         {@const mcid = contextMenu.midiClipId}
         {@const mtid = contextMenu.trackId}
+        {@const menuX = contextMenu.x}
+        {@const menuY = contextMenu.y}
         <button
           class="ctx-item"
           onclick={() => {
@@ -1224,6 +1950,12 @@
           }}
         >
           <span>Open in Piano Roll</span><kbd>Dbl-Click</kbd>
+        </button>
+        <button
+          class="ctx-item"
+          onclick={() => startRenameClip('midi', mcid, menuX, menuY)}
+        >
+          <span>Rename</span>
         </button>
         <div class="ctx-sep"></div>
         <button
@@ -1274,7 +2006,7 @@
         </button>
       {:else}
         {@const targetTrackId = contextMenu.trackId ?? undefined}
-        {@const clickedTrack = project.tracks.find((t) => t.id === targetTrackId)}
+        {@const clickedTrack = project.visibleTracks.find((t) => t.id === targetTrackId)}
         {@const clickTime = contextMenu.timeSec}
         {#if clickedTrack && clickedTrack.type !== 'audio'}
           <button
@@ -1367,7 +2099,7 @@
 
   .floating-bar {
     position: absolute;
-    bottom: 12px;
+    bottom: 72px;
     right: 14px;
     display: flex;
     align-items: center;
@@ -1461,5 +2193,72 @@
     height: 1px;
     background: var(--border-subtle);
     margin: 4px 6px;
+  }
+
+  .rename-popover {
+    position: fixed;
+    min-width: 240px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    padding: 8px 10px;
+    box-shadow: var(--shadow-popover);
+    z-index: 250;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .rename-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .rename-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .rename-input {
+    flex: 1;
+    min-width: 0;
+    background: rgba(18, 16, 24, 0.8);
+    border: 1px solid var(--border-default);
+    border-radius: 5px;
+    padding: 5px 8px;
+    font-size: 12px;
+    color: var(--text-primary);
+    outline: none;
+  }
+
+  .rename-input:focus {
+    border-color: var(--accent-blue, #a5c0ff);
+  }
+
+  .rename-btn {
+    padding: 5px 8px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .rename-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .rename-btn.primary {
+    background: #a5c0ff;
+    color: #17151d;
+  }
+
+  .rename-btn.primary:hover {
+    filter: brightness(1.06);
   }
 </style>

@@ -6,7 +6,7 @@
   import Icons from './Icons.svelte';
 
   let midiSubView = $state<'piano' | 'beats'>('piano');
-  let dockHeight = $state(320);
+  let dockHeight = $state(348);
   let resizing = $state(false);
 
   $effect(() => {
@@ -26,7 +26,7 @@
     const onMove = (ev: PointerEvent) => {
       const dy = startY - ev.clientY;
       // Always leave room for ~3 track lanes in the arrangement above
-      const maxH = Math.max(220, window.innerHeight - 52 - 30 - 84 * 3 - 20);
+      const maxH = Math.max(220, window.innerHeight - 54 - 30 - 68 * 3 - 20);
       dockHeight = Math.max(180, Math.min(maxH, startH + dy));
     };
 
@@ -148,19 +148,21 @@
 <style>
   .bottom-dock {
     background: var(--bg-surface);
-    border-top: 1px solid var(--border-subtle);
+    border-top: none;
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
     position: relative;
+    padding-bottom: 66px;
   }
 
   .bottom-dock.fullscreen {
     position: fixed;
-    top: var(--topbar-height);
+    top: 0;
     left: var(--rail-width);
     right: 0;
     bottom: 0;
+    padding-bottom: 66px;
     z-index: 45;
     border-top: none;
   }
@@ -195,7 +197,7 @@
   .dock-header {
     height: 36px;
     padding: 0 12px;
-    border-bottom: 1px solid var(--border-subtle);
+    border-bottom: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -232,7 +234,7 @@
   .sub-toggle {
     display: inline-flex;
     background: var(--bg-root);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-pill);
     padding: 2px;
     margin-left: 8px;

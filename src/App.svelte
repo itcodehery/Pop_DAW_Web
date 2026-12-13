@@ -62,7 +62,15 @@
         Boolean(project.selectedMidiClipId);
       const hasMidiNotesSel = inPianoRoll && project.selectedMidiNoteIds.length > 0;
 
-      // Full-screen editor toggle (Alt+E) & Escape exit
+      // Full-screen editor toggle (Alt+E), Automation mode (Alt+A) & Escape exit
+      if (e.altKey && !mod && key === 'a') {
+        e.preventDefault();
+        project.automationMode = !project.automationMode;
+        project.showToast(
+          project.automationMode ? 'Automation Mode: On' : 'Automation Mode: Off',
+        );
+        return;
+      }
       if (e.altKey && !mod && key === 'e' && project.bottomPanelOpen) {
         e.preventDefault();
         project.bottomPanelFullscreen = !project.bottomPanelFullscreen;
@@ -182,6 +190,10 @@
         e.preventDefault();
         project.snapEnabled = !project.snapEnabled;
         project.showToast(project.snapEnabled ? 'Snap to Grid: On' : 'Snap to Grid: Off');
+      } else if (mod && key === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) project.ungroupTrack();
+        else project.groupSelectedTracks();
       } else if (mod && key === 't') {
         e.preventDefault();
         if (e.shiftKey) project.addTrack('instrument', 'MIDI Track');
@@ -268,8 +280,6 @@
   <WelcomeScreen />
 {:else}
 <div class="studio-shell">
-  <TopBar />
-
   <div class="workspace">
     <IconRail />
     <SidePanel />
@@ -282,6 +292,8 @@
       <BottomDock />
     </main>
   </div>
+
+  <TopBar />
 
   {#if project.toastMessage}
     <div class="toast" role="status" aria-live="polite">
@@ -322,7 +334,7 @@
 
   .toast {
     position: fixed;
-    bottom: 18px;
+    bottom: 74px;
     right: 18px;
     padding: 8px 14px;
     border-radius: var(--radius-sm);

@@ -45,12 +45,12 @@
   .rail {
     width: var(--rail-width);
     background: var(--bg-surface);
-    border-right: 1px solid var(--border-subtle);
+    border-right: none;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     align-items: center;
-    padding: 10px 0;
+    padding: 8px 0 68px 0;
     flex-shrink: 0;
   }
 

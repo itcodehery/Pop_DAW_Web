@@ -11,6 +11,9 @@ export interface SerializedProject {
   loopStart: number;
   loopEnd: number;
   masterVolumeDb: number;
+  scaleRoot?: number;
+  scaleId?: string;
+  scaleHighlightEnabled?: boolean;
   tracks: Track[];
 }
 

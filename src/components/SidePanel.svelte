@@ -377,7 +377,7 @@
           </section>
 
           <div class="empty-hint">
-            Select a clip on the timeline or click <strong>Load Demo</strong> to edit clip speed, gain, and fades.
+            Select a clip on the timeline to edit its speed, gain, pitch, and fades.
           </div>
         {/if}
 
@@ -443,6 +443,23 @@
       <!-- 6. STUDIO SETTINGS -->
       {:else if project.sidebarTab === 'settings'}
         <section class="group">
+          <div class="group-label">Appearance</div>
+          <div class="toggle-card">
+            <div class="toggle-left">
+              <span>Dark Mode</span>
+            </div>
+            <button
+              class="switch"
+              class:on={project.theme === 'dark'}
+              onclick={() => project.toggleTheme()}
+              aria-label="Toggle Dark Mode"
+            >
+              <span class="knob"></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="group">
           <div class="group-label">Master Output</div>
           <div class="slider-row">
             <span class="row-icon"><Icons name="volume" size={15} /></span>
@@ -501,7 +518,7 @@
   .sidepanel {
     width: var(--sidebar-width);
     background: var(--bg-panel);
-    border-right: 1px solid var(--border-subtle);
+    border-right: none;
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
@@ -518,7 +535,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    border-bottom: 1px solid var(--border-subtle);
+    border-bottom: none;
     flex-shrink: 0;
   }
 
@@ -546,7 +563,7 @@
   .panel-body {
     flex: 1;
     overflow-y: auto;
-    padding: 16px;
+    padding: 16px 16px 76px 16px;
     display: flex;
     flex-direction: column;
     gap: 20px;
@@ -558,7 +575,7 @@
     justify-content: space-between;
     gap: 8px;
     background: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-sm);
     padding: 8px 10px;
   }
@@ -648,7 +665,7 @@
     height: 30px;
     border-radius: var(--radius-sm);
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     font-size: 12px;
     font-weight: 500;
     color: var(--text-secondary);
@@ -658,7 +675,7 @@
   .mini-pill:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
-    border-color: var(--border-default);
+    border-color: transparent;
   }
 
   .toggle-stack {
@@ -717,7 +734,7 @@
     height: 32px;
     border-radius: var(--radius-sm);
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     font-size: 12px;
     color: var(--text-secondary);
     transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
@@ -745,7 +762,7 @@
     height: 34px;
     border-radius: var(--radius-sm);
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -762,7 +779,7 @@
     align-items: center;
     justify-content: space-between;
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-md);
     padding: 10px 12px;
   }
@@ -820,7 +837,7 @@
     gap: 4px;
     font-size: 12px;
     font-weight: 600;
-    border: 1px solid var(--border-subtle);
+    border: none;
     transition: transform 0.1s ease, filter 0.14s ease;
   }
 
@@ -861,14 +878,14 @@
     padding: 12px;
     border-radius: var(--radius-md);
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     color: var(--text-primary);
     transition: background 0.14s ease, border-color 0.14s ease;
   }
 
   .action-card:hover {
     background: var(--bg-hover);
-    border-color: var(--border-strong);
+    border-color: transparent;
   }
 
   .card-title {
@@ -884,7 +901,7 @@
 
   .phase-card {
     background: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
+    border: none;
     border-radius: var(--radius-md);
     padding: 16px;
     display: flex;
@@ -920,7 +937,7 @@
     height: 34px;
     border-radius: var(--radius-sm);
     background: var(--bg-input);
-    border: 1px solid var(--border-default);
+    border: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -931,7 +948,7 @@
 
   .secondary-btn:hover {
     background: var(--bg-hover);
-    border-color: var(--border-strong);
+    border-color: transparent;
   }
 
   .empty-hint {
@@ -941,6 +958,6 @@
     padding: 12px;
     border-radius: var(--radius-sm);
     background: rgba(255, 255, 255, 0.02);
-    border: 1px dashed var(--border-subtle);
+    border: none;
   }
 </style>

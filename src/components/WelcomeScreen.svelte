@@ -11,6 +11,7 @@
     type ProjectMeta,
   } from '../state/projectIO';
   import { project } from '../state/project.svelte';
+  import popLogo from '../assets/popdaw-logo.png';
 
   type NavTab = 'projects' | 'shortcuts' | 'about';
 
@@ -159,13 +160,7 @@
 
   <aside class="side">
     <div class="logo">
-      <div class="logo-mark">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" fill="currentColor" /><circle cx="18" cy="16" r="3" fill="currentColor" /></svg>
-      </div>
-      <div>
-        <div class="logo-name">Pop</div>
-        <div class="logo-sub">Web Studio</div>
-      </div>
+      <img src={popLogo} alt="Pop DAW" class="welcome-logo" />
     </div>
 
     <nav class="nav">
@@ -401,7 +396,7 @@
     flex-shrink: 0;
     background: rgba(30, 27, 38, 0.82);
     backdrop-filter: blur(14px);
-    border-right: 1px solid var(--border-subtle);
+    border-right: none;
     display: flex;
     flex-direction: column;
     padding: 22px 14px 16px;
@@ -411,35 +406,15 @@
   .logo {
     display: flex;
     align-items: center;
-    gap: 11px;
-    padding: 0 6px;
+    padding: 4px 8px;
   }
 
-  .logo-mark {
-    width: 42px;
-    height: 42px;
-    border-radius: 14px;
-    background: linear-gradient(135deg, #c9a8ff, #ff9fb2);
-    color: #1e1b26;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    transform: rotate(-6deg);
-    box-shadow: 0 6px 16px rgba(201, 168, 255, 0.35);
-  }
-
-  .logo-name {
-    font-family: var(--font-display);
-    font-size: 22px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    line-height: 1;
-  }
-
-  .logo-sub {
-    font-size: 11px;
-    color: var(--text-muted);
-    margin-top: 3px;
+  .welcome-logo {
+    height: 36px;
+    width: auto;
+    display: block;
+    object-fit: contain;
+    opacity: 0.95;
   }
 
   .nav {
@@ -560,7 +535,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: #1e1b26;
+    color: var(--text-inverse);
     box-shadow: var(--shadow-soft);
     transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
   }
@@ -600,8 +575,9 @@
   .section-title {
     font-family: var(--font-display);
     font-weight: 400;
-    font-size: 17px;
-    letter-spacing: 0.08em;
+    font-size: 24px;
+    line-height: 1;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--text-primary);
   }
@@ -783,8 +759,9 @@
   .sc-title {
     font-family: var(--font-display);
     font-weight: 400;
-    font-size: 14px;
-    letter-spacing: 0.08em;
+    font-size: 19px;
+    line-height: 1;
+    letter-spacing: 0.07em;
     text-transform: uppercase;
     color: var(--accent-purple);
   }

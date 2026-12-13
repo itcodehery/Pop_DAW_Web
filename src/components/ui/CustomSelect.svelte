@@ -118,7 +118,7 @@
     padding: 0 9px 0 10px;
     border-radius: var(--radius-sm);
     background: var(--bg-input);
-    border: 1px solid var(--border-subtle);
+    border: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -137,7 +137,7 @@
   .select-trigger:hover,
   .select-trigger.open {
     background: var(--bg-hover);
-    border-color: var(--border-strong);
+    border-color: transparent;
   }
 
   .trigger-label {
@@ -163,7 +163,7 @@
     right: 0;
     min-width: 130px;
     background: var(--bg-elevated);
-    border: 1px solid var(--border-default);
+    border: none;
     border-radius: var(--radius-md);
     padding: 4px;
     box-shadow: var(--shadow-popover);

@@ -5,6 +5,7 @@ import {
   createDefaultInstrument,
   createReversedBuffer,
   dbToGain,
+  evaluateAutomation,
   type AudioClip,
   type InstrumentConfig,
   type Track,
@@ -160,15 +161,32 @@ export class AudioEngine {
 
     const anySolo = tracks.some((t) => t.solo);
 
+    // Ensure every TrackNode exists first (so group buses are available as destinations)
     for (const track of tracks) {
-      let node = this.trackNodes.get(track.id);
-      if (!node) {
-        node = new TrackNode(track.id, this.ctx, this.masterGain);
+      if (!this.trackNodes.has(track.id)) {
+        const node = new TrackNode(track.id, this.ctx, this.masterGain);
         this.trackNodes.set(track.id, node);
       }
+    }
+
+    // Wire routing (track -> group bus or master) & update params/FX
+    for (const track of tracks) {
+      const node = this.trackNodes.get(track.id);
+      if (!node) continue;
+
+      const groupNode =
+        track.type !== 'group' && track.groupId
+          ? this.trackNodes.get(track.groupId)
+          : undefined;
+      node.setDestination(groupNode ? groupNode.input : this.masterGain);
+
       node.setVolumeDb(track.volumeDb);
       node.setPan(track.pan);
-      const audible = anySolo ? track.solo && !track.mute : !track.mute;
+      const isChildOfSoloedGroup =
+        !!track.groupId && tracks.some((g) => g.id === track.groupId && g.solo);
+      const audible = anySolo
+        ? (track.solo || isChildOfSoloedGroup) && !track.mute
+        : !track.mute;
       node.setAudible(audible);
       node.syncEffects(track.effects ?? [], this.bpm);
     }
@@ -365,9 +383,45 @@ export class AudioEngine {
     // 2. Schedule audio clips & MIDI notes starting in [lastScheduledUntil, effectiveEnd]
     const tracks = this.getTracksCallback();
     const beatDur = 60 / this.bpm;
+    const anySolo = tracks.some((t) => t.solo);
     for (const track of tracks) {
       const trackNode = this.trackNodes.get(track.id);
       if (!trackNode) continue;
+
+      // Apply live parameter automation lanes at current playhead position
+      if (track.automations) {
+        let fxDirty = false;
+        for (const [paramId, points] of Object.entries(track.automations)) {
+          const val = evaluateAutomation(points, currentPos);
+          if (val === null) continue;
+          if (paramId === 'volume') {
+            trackNode.setVolumeDb(val);
+          } else if (paramId === 'pan') {
+            trackNode.setPan(val);
+          } else if (paramId === 'mute') {
+            const isMuted = val < 0.5;
+            const audible = anySolo ? track.solo && !isMuted : !isMuted;
+            trackNode.setAudible(audible);
+          } else if (paramId.startsWith('inst:') && track.instrument) {
+            const key = paramId.slice(5) as keyof InstrumentConfig;
+            if (typeof track.instrument[key] === 'number') {
+              (track.instrument as unknown as Record<string, number>)[key] = val;
+            }
+          } else if (paramId.startsWith('fx:')) {
+            const parts = paramId.split(':');
+            const fxId = parts[1];
+            const key = parts[2];
+            const fx = track.effects.find((e) => e.id === fxId);
+            if (fx && key) {
+              fx.params[key] = val;
+              fxDirty = true;
+            }
+          }
+        }
+        if (fxDirty) {
+          trackNode.syncEffects(track.effects, this.bpm);
+        }
+      }
 
       for (const clip of track.clips) {
         if (this.scheduledClipIdsInCycle.has(clip.id)) continue;

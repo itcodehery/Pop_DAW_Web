@@ -1,4 +1,4 @@
-export type TrackType = 'audio' | 'instrument' | 'drums';
+export type TrackType = 'audio' | 'instrument' | 'drums' | 'group';
 
 export type SidebarTab =
   | 'add'
@@ -279,6 +279,169 @@ export interface AudioClip {
   color?: string;
 }
 
+export interface AutomationPoint {
+  id: string;
+  timeSec: number;
+  /** Real parameter value in [param.min, param.max] */
+  value: number;
+}
+
+export interface AutomatableParam {
+  id: string;
+  label: string;
+  min: number;
+  max: number;
+  defaultValue: number;
+  format: (v: number) => string;
+}
+
+export function getTrackAutomatableParams(track: Track): AutomatableParam[] {
+  const params: AutomatableParam[] = [
+    {
+      id: 'volume',
+      label: 'Volume',
+      min: -60,
+      max: 6,
+      defaultValue: track.volumeDb,
+      format: (v) => (v <= -59.5 ? '-∞' : `${v > 0 ? '+' : ''}${v.toFixed(1)} dB`),
+    },
+    {
+      id: 'pan',
+      label: 'Pan',
+      min: -1,
+      max: 1,
+      defaultValue: track.pan,
+      format: (v) =>
+        Math.abs(v) < 0.03 ? 'C' : v < 0 ? `${Math.round(-v * 100)}L` : `${Math.round(v * 100)}R`,
+    },
+    {
+      id: 'mute',
+      label: 'Track On/Off',
+      min: 0,
+      max: 1,
+      defaultValue: track.mute ? 0 : 1,
+      format: (v) => (v >= 0.5 ? 'On' : 'Muted'),
+    },
+  ];
+
+  // Instrument parameters
+  if (track.instrument) {
+    const inst = track.instrument;
+    params.push(
+      {
+        id: 'inst:cutoffHz',
+        label: 'Synth: Cutoff',
+        min: 100,
+        max: 14000,
+        defaultValue: inst.cutoffHz,
+        format: (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)} kHz` : `${Math.round(v)} Hz`),
+      },
+      {
+        id: 'inst:resonance',
+        label: 'Synth: Reso',
+        min: 0.5,
+        max: 12,
+        defaultValue: inst.resonance,
+        format: (v) => `Q ${v.toFixed(1)}`,
+      },
+      {
+        id: 'inst:attack',
+        label: 'Synth: Attack',
+        min: 0.002,
+        max: 0.8,
+        defaultValue: inst.attack,
+        format: (v) => `${Math.round(v * 1000)} ms`,
+      },
+      {
+        id: 'inst:decay',
+        label: 'Synth: Decay',
+        min: 0.04,
+        max: 1.5,
+        defaultValue: inst.decay,
+        format: (v) => `${v.toFixed(2)} s`,
+      },
+      {
+        id: 'inst:release',
+        label: 'Synth: Release',
+        min: 0.03,
+        max: 1.8,
+        defaultValue: inst.release,
+        format: (v) => `${v.toFixed(2)} s`,
+      },
+      {
+        id: 'inst:detune',
+        label: 'Synth: Detune',
+        min: -24,
+        max: 30,
+        defaultValue: inst.detune,
+        format: (v) => `${Math.round(v)} ct`,
+      },
+    );
+  }
+
+  // Every numeric parameter on every effect in the track's FX rack
+  const fxRanges: Record<string, { label: string; min: number; max: number; fmt: (v: number) => string }> = {
+    lowDb: { label: 'Low', min: -12, max: 12, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB` },
+    midDb: { label: 'Mid', min: -12, max: 12, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB` },
+    highDb: { label: 'High', min: -12, max: 12, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB` },
+    midFreq: { label: 'Mid Freq', min: 200, max: 6000, fmt: (v) => `${Math.round(v)} Hz` },
+    feedback: { label: 'Feedback', min: 0, max: 0.85, fmt: (v) => `${Math.round(v * 100)}%` },
+    dampHz: { label: 'Damp', min: 600, max: 14000, fmt: (v) => `${Math.round(v)} Hz` },
+    mix: { label: 'Mix', min: 0, max: 1, fmt: (v) => `${Math.round(v * 100)}%` },
+    decay: { label: 'Decay', min: 0.3, max: 5, fmt: (v) => `${v.toFixed(1)} s` },
+    threshold: { label: 'Thresh', min: -50, max: 0, fmt: (v) => `${v.toFixed(0)} dB` },
+    ratio: { label: 'Ratio', min: 1, max: 20, fmt: (v) => `${v.toFixed(1)}:1` },
+    attack: { label: 'Attack', min: 1, max: 200, fmt: (v) => `${Math.round(v)} ms` },
+    release: { label: 'Release', min: 20, max: 900, fmt: (v) => `${Math.round(v)} ms` },
+    makeupDb: { label: 'Makeup', min: -6, max: 18, fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} dB` },
+    freq: { label: 'Cutoff', min: 60, max: 16000, fmt: (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)} kHz` : `${Math.round(v)} Hz`) },
+    q: { label: 'Reso', min: 0.5, max: 14, fmt: (v) => `Q ${v.toFixed(1)}` },
+    drive: { label: 'Drive', min: 0, max: 1, fmt: (v) => `${Math.round(v * 100)}%` },
+    toneHz: { label: 'Tone', min: 800, max: 14000, fmt: (v) => `${(v / 1000).toFixed(1)} kHz` },
+  };
+
+  for (const fx of track.effects ?? []) {
+    for (const [key, val] of Object.entries(fx.params)) {
+      if (typeof val !== 'number') continue;
+      const meta = fxRanges[key];
+      if (!meta) continue;
+      params.push({
+        id: `fx:${fx.id}:${key}`,
+        label: `${fx.name}: ${meta.label}`,
+        min: meta.min,
+        max: meta.max,
+        defaultValue: val,
+        format: meta.fmt,
+      });
+    }
+  }
+
+  return params;
+}
+
+export function evaluateAutomation(
+  points: AutomationPoint[] | undefined,
+  timeSec: number,
+): number | null {
+  if (!points || points.length === 0) return null;
+  if (points.length === 1) return points[0].value;
+  if (timeSec <= points[0].timeSec) return points[0].value;
+  const last = points[points.length - 1];
+  if (timeSec >= last.timeSec) return last.value;
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (timeSec >= a.timeSec && timeSec <= b.timeSec) {
+      const span = b.timeSec - a.timeSec;
+      if (span <= 0.0001) return b.value;
+      const t = (timeSec - a.timeSec) / span;
+      return a.value + (b.value - a.value) * t;
+    }
+  }
+  return last.value;
+}
+
 export interface Track {
   id: string;
   name: string;
@@ -294,6 +457,14 @@ export interface Track {
   midiClips: MidiClip[];
   effects: TrackEffect[];
   instrument?: InstrumentConfig;
+  /** Parent group track ID when this track is routed into a Group bus */
+  groupId?: string;
+  /** Fold state when type === 'group' */
+  collapsed?: boolean;
+  /** Per-parameter automation breakpoint curves */
+  automations?: Record<string, AutomationPoint[]>;
+  /** Currently selected automation parameter shown in Automation Mode */
+  activeAutomationParam?: string;
 }
 
 export interface ProjectSnapshot {

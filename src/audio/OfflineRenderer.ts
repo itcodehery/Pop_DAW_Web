@@ -64,15 +64,37 @@ export async function renderMix(tracks: Track[], opts: RenderOptions): Promise<A
   const reversedCache = new Map<string, AudioBuffer>();
   const offsetT = (projectSec: number) => projectSec - opts.startSec + PRE_ROLL;
 
+  // First instantiate all group bus nodes so child tracks can route into them
+  const groupNodes = new Map<string, TrackNode>();
   for (const track of tracks) {
+    if (track.type !== 'group') continue;
     const audible = opts.onlyTrackIds
       ? opts.onlyTrackIds.includes(track.id)
       : anySolo
         ? track.solo && !track.mute
         : !track.mute;
+    const gNode = new TrackNode(track.id, ctx, master);
+    gNode.setVolumeDb(track.volumeDb);
+    gNode.setPan(track.pan);
+    gNode.setAudible(audible);
+    gNode.syncEffects(track.effects ?? [], opts.bpm);
+    groupNodes.set(track.id, gNode);
+  }
+
+  for (const track of tracks) {
+    if (track.type === 'group') continue;
+    const isChildOfSoloedGroup =
+      !!track.groupId && tracks.some((g) => g.id === track.groupId && g.solo);
+    const audible = opts.onlyTrackIds
+      ? opts.onlyTrackIds.includes(track.id) ||
+        (!!track.groupId && opts.onlyTrackIds.includes(track.groupId))
+      : anySolo
+        ? (track.solo || isChildOfSoloedGroup) && !track.mute
+        : !track.mute;
     if (!audible) continue;
 
-    const node = new TrackNode(track.id, ctx, master);
+    const parentGroup = track.groupId ? groupNodes.get(track.groupId) : undefined;
+    const node = new TrackNode(track.id, ctx, parentGroup ? parentGroup.input : master);
     node.setVolumeDb(track.volumeDb);
     node.setPan(track.pan);
     node.setAudible(true);
