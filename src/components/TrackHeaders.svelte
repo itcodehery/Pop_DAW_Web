@@ -1,5 +1,6 @@
 <script lang="ts">
   import { project } from '../state/project.svelte';
+  import { collab } from '../state/collab.svelte';
   import { boostAccent } from '../utils/color';
   import { getTrackAutomatableParams, type Track } from '../audio/types';
   import Icons from './Icons.svelte';
@@ -460,6 +461,23 @@
     >
       <span>Open FX Chain</span>
     </button>
+    {#if collab.connected}
+      <button
+        class="tm-item"
+        onclick={() => {
+          collab.addChatRef({
+            kind: 'track',
+            label: menuTrack.name,
+            sublabel: menuTrack.type.toUpperCase(),
+            color: boostAccent(menuTrack.color),
+            trackId: menuTrack.id,
+          });
+          menu = null;
+        }}
+      >
+        <span>Reference in Chat</span>
+      </button>
+    {/if}
 
     <div class="tm-sep"></div>
     <div class="tm-label">Track Color</div>

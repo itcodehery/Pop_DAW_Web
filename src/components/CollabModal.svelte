@@ -205,6 +205,15 @@
         </div>
 
         <div class="footer-row">
+          <button
+            class="btn"
+            onclick={() => {
+              collab.openChat();
+              collab.modalOpen = false;
+            }}
+          >
+            Room Chat
+          </button>
           {#if collab.isHost}
             <button class="btn" onclick={() => void collab.regenerateLink()}>
               New Link

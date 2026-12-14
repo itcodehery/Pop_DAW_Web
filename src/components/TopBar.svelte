@@ -159,7 +159,10 @@
 
   async function confirmGoHome() {
     homeConfirmOpen = false;
-    await saveCurrentProject();
+    const isGuest = collab.connected && !collab.isHost;
+    if (!isGuest) {
+      await saveCurrentProject();
+    }
     if (collab.connected) {
       collab.leaveSession();
     }

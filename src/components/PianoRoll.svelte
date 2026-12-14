@@ -16,8 +16,8 @@
     { value: '0.125', label: '1/32' },
   ];
 
-  const HIGHEST_PITCH = 84; // C6
-  const LOWEST_PITCH = 36;  // C2
+  const HIGHEST_PITCH = 108; // C8
+  const LOWEST_PITCH = 12;   // C0
   const ROW_H = 20;
   const KEYS_W = 64;
   const RULER_H = 24;
@@ -28,6 +28,13 @@
     | null
     | {
         type: 'scrubPlayhead';
+      }
+    | {
+        type: 'pan';
+        startX: number;
+        startY: number;
+        startScrollX: number;
+        startScrollY: number;
       }
     | {
         type: 'moveGroup';
@@ -198,7 +205,10 @@
     const sX = scrollX;
     const sY = scrollY;
     const rows = visiblePitches;
-    const clipBeats = Math.max(1, clip.duration / project.beatDurationSeconds);
+    const clipBeats = Math.max(
+      0.5,
+      clip.loopLengthBeats ?? clip.duration / project.beatDurationSeconds,
+    );
     const trackColor = activeTrack?.color ?? '#a5c0ff';
     const liveNotes = project.activeLiveNotes;
     const selSet = new Set(project.selectedMidiNoteIds);
@@ -261,11 +271,27 @@
       ctx.stroke();
     }
 
-    // Clip boundary shade
+    // Clip boundary shade + crisp dashed end line & hint
     const clipEndX = Math.round(KEYS_W + clipBeats * ppb - sX);
     if (clipEndX < width) {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
       ctx.fillRect(Math.max(KEYS_W, clipEndX), RULER_H, width - clipEndX, height - RULER_H);
+      if (clipEndX >= KEYS_W) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(clipEndX + 0.5, RULER_H);
+        ctx.lineTo(clipEndX + 0.5, height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (width - clipEndX > 90) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+          ctx.font = '600 10px "IBM Plex Mono", monospace';
+          ctx.fillText('END · increase Length', clipEndX + 10, RULER_H + 18);
+        }
+      }
     }
 
     // Vertical gridlines honoring selected snap level (down to 1/16 & 1/32)
@@ -605,10 +631,24 @@
   }
 
   function handlePointerDown(e: PointerEvent) {
-    if (!canvasEl || !activeClip || e.button !== 0) return;
+    if (!canvasEl || !activeClip) return;
     const rect = canvasEl.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+    if (e.button === 1) {
+      e.preventDefault();
+      drag = {
+        type: 'pan',
+        startX: x,
+        startY: y,
+        startScrollX: scrollX,
+        startScrollY: scrollY,
+      };
+      cursorStyle = 'grabbing';
+      canvasEl.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (e.button !== 0) return;
 
     // Click on left piano keyboard -> audition + select all notes on that pitch (Ableton QoL)
     if (x < KEYS_W && y > RULER_H) {
@@ -749,9 +789,22 @@
     }
 
     // Empty grid in Draw mode -> place note IN clicked cell (floor-snap) & stretch length
+    const maxEditableBeats = Math.max(
+      0.25,
+      activeClip.loopLengthBeats ?? activeClip.duration / project.beatDurationSeconds,
+    );
     const pitch = yToPitch(y);
     const startBeat = snapBeatFloor(beat, e.altKey);
-    const defaultDur = Math.min(1, project.snapDivision);
+    if (startBeat >= maxEditableBeats - 0.001) {
+      project.showToast(
+        `Clip ends at ${maxEditableBeats} beats — increase Length or Loop first`,
+      );
+      return;
+    }
+    const defaultDur = Math.min(
+      Math.min(1, project.snapDivision),
+      Math.max(0.06, maxEditableBeats - startBeat),
+    );
     const created = project.addMidiNote(activeClip.id, pitch, startBeat, defaultDur, 0.85);
     if (created) {
       project.selectedMidiNoteIds = [created.id];
@@ -781,13 +834,28 @@
       return;
     }
 
+    const maxEditableBeats = Math.max(
+      0.25,
+      activeClip.loopLengthBeats ?? activeClip.duration / project.beatDurationSeconds,
+    );
     const beat = Math.max(0, (x - KEYS_W + scrollX) / pixelsPerBeat);
     const pitch = yToPitch(y);
+    const startBeat = snapBeatFloor(beat, e.altKey);
+    if (startBeat >= maxEditableBeats - 0.001) {
+      project.showToast(
+        `Clip ends at ${maxEditableBeats} beats — increase Length or Loop first`,
+      );
+      return;
+    }
+    const dur = Math.min(
+      Math.min(1, project.snapDivision),
+      Math.max(0.06, maxEditableBeats - startBeat),
+    );
     const created = project.addMidiNote(
       activeClip.id,
       pitch,
-      snapBeatFloor(beat, e.altKey),
-      Math.min(1, project.snapDivision),
+      startBeat,
+      dur,
       0.85,
     );
     if (created) {
@@ -838,6 +906,14 @@
 
     const beat = Math.max(0, (x - KEYS_W + scrollX) / pixelsPerBeat);
 
+    if (drag.type === 'pan') {
+      cursorStyle = 'grabbing';
+      scrollX = Math.max(0, drag.startScrollX - (x - drag.startX));
+      const maxScrollY = Math.max(0, visiblePitches.length * ROW_H - (height - RULER_H));
+      scrollY = Math.max(0, Math.min(maxScrollY, drag.startScrollY - (y - drag.startY)));
+      return;
+    }
+
     if (drag.type === 'scrubPlayhead') {
       const targetBeat = snapBeatNearest(beat, e.altKey);
       project.seek(activeClip.startTime + targetBeat * project.beatDurationSeconds);
@@ -868,14 +944,23 @@
     }
 
     if (drag.type === 'moveGroup') {
+      const maxEditableBeats = Math.max(
+        0.25,
+        activeClip.loopLengthBeats ?? activeClip.duration / project.beatDurationSeconds,
+      );
       const nextPitch = yToPitch(y);
       const targetAnchorBeat = snapBeatNearest(beat - drag.grabBeatOffset, e.shiftKey);
       const deltaBeat = targetAnchorBeat - drag.anchorStartBeat;
       const deltaPitch = nextPitch - drag.anchorStartPitch;
 
       for (const [noteId, initPos] of drag.initialPositions.entries()) {
+        const noteObj = activeClip.notes.find((n) => n.id === noteId);
+        const maxStart = Math.max(0, maxEditableBeats - (noteObj?.durationBeats ?? 0.25));
         project.updateMidiNote(activeClip.id, noteId, {
-          startBeat: Math.max(0, Number((initPos.startBeat + deltaBeat).toFixed(3))),
+          startBeat: Math.max(
+            0,
+            Math.min(maxStart, Number((initPos.startBeat + deltaBeat).toFixed(3))),
+          ),
           pitch: Math.max(0, Math.min(127, initPos.pitch + deltaPitch)),
         });
       }
@@ -894,7 +979,14 @@
         window.setTimeout(() => project.playLiveNoteOff(nextPitch, activeClip.trackId), 100);
       }
     } else if (drag.type === 'resizeRight' || drag.type === 'drawStretch') {
-      const targetEnd = e.shiftKey ? snapBeatNearest(beat, false) : beat;
+      const maxEditableBeats = Math.max(
+        0.25,
+        activeClip.loopLengthBeats ?? activeClip.duration / project.beatDurationSeconds,
+      );
+      const targetEnd = Math.min(
+        maxEditableBeats,
+        e.shiftKey ? snapBeatNearest(beat, false) : beat,
+      );
       const startB = drag.type === 'resizeRight' ? drag.noteStartBeat : drag.startBeat;
       const dur = Math.max(0.06, Number((targetEnd - startB).toFixed(3)));
       if (drag.type === 'resizeRight' || targetEnd - startB > 0.08) {
@@ -996,6 +1088,29 @@
 
   function handleWheel(e: WheelEvent) {
     e.preventDefault();
+    if (e.altKey && activeClip && canvasEl) {
+      const rect = canvasEl.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const hit = hitTestNote(x, y);
+      if (hit) {
+        const delta = e.deltaY < 0 ? 0.06 : -0.06;
+        const targets =
+          project.selectedMidiNoteIds.includes(hit.note.id) &&
+          project.selectedMidiNoteIds.length > 1
+            ? activeClip.notes.filter((n) => project.selectedMidiNoteIds.includes(n.id))
+            : [hit.note];
+        for (const n of targets) {
+          const nextVel = Math.max(0.05, Math.min(1, Number((n.velocity + delta).toFixed(3))));
+          project.updateMidiNote(activeClip.id, n.id, { velocity: nextVel });
+        }
+        const midiVal = Math.round(
+          Math.max(0.05, Math.min(1, hit.note.velocity + delta)) * 127,
+        );
+        project.showToast(`Velocity: ${midiVal}`);
+      }
+      return;
+    }
     if (e.ctrlKey || e.metaKey) {
       pixelsPerBeat = Math.max(36, Math.min(220, pixelsPerBeat + (e.deltaY < 0 ? 12 : -12)));
     } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {

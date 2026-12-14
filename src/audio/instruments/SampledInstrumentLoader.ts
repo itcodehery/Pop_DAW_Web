@@ -6,7 +6,10 @@ const CDN_BASE = 'https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM';
 const NOTE_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 
 // Sample every minor 3rd across C2..C6 (17 compact MP3s per instrument)
-const ANCHOR_PITCHES = [36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84];
+// Sample every minor third from C1 (24) to C7 (96); notes down to C0 (12) and up to C8 (108) pitch-shift smoothly from the nearest anchor
+const ANCHOR_PITCHES = [
+  24, 27, 30, 33, 36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96,
+];
 
 function pitchToSoundfontNote(pitch: number): string {
   const octave = Math.floor(pitch / 12) - 1;

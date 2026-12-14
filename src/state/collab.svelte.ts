@@ -4,8 +4,12 @@ import {
   CollabClient,
   type ActivityEvent,
   type AudioChunkMessage,
+  type ChatMessage,
+  type ChatReactionPayload,
+  type ChatReference,
   type PeerPresence,
 } from '../collab/CollabClient';
+import { playKlingSound } from '../collab/sound';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -82,6 +86,11 @@ class CollabStore {
   peers = $state<PeerPresence[]>([]);
   activityFeed = $state<ActivityEvent[]>([]);
   feedMinimized = $state(false);
+  chatOpen = $state(false);
+  chatMessages = $state<ChatMessage[]>([]);
+  unreadChatCount = $state(0);
+  unreadByPeer = $state<Record<string, number>>({});
+  pendingChatRefs = $state<ChatReference[]>([]);
   syncingAudioCount = $state(0);
 
   // Pending invite detected from URL (?room=...#key=...)
@@ -155,6 +164,15 @@ class CollabStore {
       onActivity: (event) => {
         this.pushFeed(event);
       },
+      onChat: (message) => {
+        this.ingestChatMessage(message, true);
+      },
+      onChatReaction: (reaction) => {
+        this.applyChatReaction(reaction);
+      },
+      onChatUnsend: (msgId) => {
+        this.chatMessages = this.chatMessages.filter((m) => m.id !== msgId);
+      },
       onPeerLeft: (peerId) => {
         const left = this.peers.find((p) => p.peerId === peerId);
         if (left) {
@@ -180,6 +198,11 @@ class CollabStore {
         this.followHost = false;
         this.peers = [];
         this.activityFeed = [];
+        this.chatMessages = [];
+        this.unreadChatCount = 0;
+        this.unreadByPeer = {};
+        this.pendingChatRefs = [];
+        this.chatOpen = false;
         this.lastSnapshotObj = null;
         this.incomingAudio.clear();
         this.requestedAudio.clear();
@@ -190,6 +213,7 @@ class CollabStore {
           window.history.replaceState({}, '', window.location.pathname);
         }
         project.stop();
+        project.resetProject('Untitled Song');
         project.view = 'welcome';
         this.modalOpen = true;
         project.showToast('Host ended the live session');
@@ -212,6 +236,163 @@ class CollabStore {
 
   get peerColors(): string[] {
     return PEER_COLORS;
+  }
+
+  get localPeerId(): string {
+    return this.client.peerId ?? 'local';
+  }
+
+  get relayHttpUrl(): string {
+    return this.relayUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:').replace(/\/+$/, '');
+  }
+
+  openChat(): void {
+    this.chatOpen = true;
+    this.unreadChatCount = 0;
+    this.unreadByPeer = {};
+  }
+
+  toggleChat(): void {
+    this.chatOpen = !this.chatOpen;
+    if (this.chatOpen) {
+      this.unreadChatCount = 0;
+      this.unreadByPeer = {};
+    }
+  }
+
+  addChatRef(ref: ChatReference): void {
+    if (!this.connected) {
+      project.showToast('Start or join a LIVE room to reference in chat');
+      return;
+    }
+    this.pendingChatRefs = [...this.pendingChatRefs.slice(-3), ref];
+    this.openChat();
+  }
+
+  removeChatRef(index: number): void {
+    this.pendingChatRefs = this.pendingChatRefs.filter((_, i) => i !== index);
+  }
+
+  navigateToRef(ref: ChatReference): void {
+    if (ref.trackId) {
+      project.selectTrack(ref.trackId, 'single');
+    }
+    if (ref.kind === 'midiClip' && ref.trackId && ref.clipId) {
+      project.selectMidiClip(ref.trackId, ref.clipId, true);
+    } else if (ref.kind === 'audioClip' && ref.trackId && ref.clipId) {
+      project.selectClip(ref.trackId, ref.clipId);
+    }
+    if (typeof ref.timeSec === 'number') {
+      project.seek(ref.timeSec);
+    }
+    if (ref.sidebarTab) {
+      project.sidebarOpen = true;
+      project.sidebarTab = ref.sidebarTab;
+    }
+    project.showToast(`Jumped to ${ref.label}`);
+  }
+
+  private currentBarBeat(): string {
+    const beat = project.positionSeconds / project.beatDurationSeconds;
+    const bar = Math.floor(beat / project.timeSigNumerator) + 1;
+    const sub = Math.floor(beat % project.timeSigNumerator) + 1;
+    return `${bar}.${sub}`;
+  }
+
+  private ingestChatMessage(msg: ChatMessage, isRemote: boolean): void {
+    if (this.chatMessages.some((m) => m.id === msg.id)) return;
+    this.chatMessages = [...this.chatMessages.slice(-149), msg];
+    if (isRemote && !this.chatOpen) {
+      this.unreadChatCount += 1;
+      this.unreadByPeer = {
+        ...this.unreadByPeer,
+        [msg.peerId]: (this.unreadByPeer[msg.peerId] ?? 0) + 1,
+      };
+      void playKlingSound();
+    }
+  }
+
+  private applyChatReaction(r: ChatReactionPayload): void {
+    this.chatMessages = this.chatMessages.map((m) => {
+      if (m.id !== r.msgId) return m;
+      const reactions = { ...(m.reactions ?? {}) };
+      const list = [...(reactions[r.emoji] ?? [])];
+      const idx = list.indexOf(r.peerId);
+      if (idx >= 0) list.splice(idx, 1);
+      else list.push(r.peerId);
+      if (list.length === 0) delete reactions[r.emoji];
+      else reactions[r.emoji] = list;
+      return { ...m, reactions };
+    });
+  }
+
+  sendChatText(rawText: string): void {
+    const trimmed = rawText.trim();
+    const refs = this.pendingChatRefs.length > 0 ? [...this.pendingChatRefs] : undefined;
+    if ((!trimmed && !refs) || !this.connected) return;
+    // Auto-detect direct GIF URL pasted into text box
+    if (!refs && /^https?:\/\/\S+\.(gif|webp)(\?\S*)?$/i.test(trimmed)) {
+      this.sendChatGif(trimmed, 'GIF');
+      return;
+    }
+    this.pendingChatRefs = [];
+    const msg: ChatMessage = {
+      id: `chat_${this.localPeerId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      peerId: this.localPeerId,
+      actor: this.localName.trim() || 'Guest',
+      color: this.localColor,
+      kind: 'text',
+      text: trimmed || undefined,
+      refs,
+      barBeat: this.currentBarBeat(),
+      positionSeconds: project.positionSeconds,
+      timestamp: Date.now(),
+      reactions: {},
+    };
+    this.ingestChatMessage(msg, false);
+    void this.client.sendChat(msg);
+  }
+
+  sendChatGif(gifUrl: string, gifTitle = 'GIF'): void {
+    const clean = gifUrl.trim();
+    if (!clean || !this.connected) return;
+    const refs = this.pendingChatRefs.length > 0 ? [...this.pendingChatRefs] : undefined;
+    this.pendingChatRefs = [];
+    const msg: ChatMessage = {
+      id: `chat_${this.localPeerId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      peerId: this.localPeerId,
+      actor: this.localName.trim() || 'Guest',
+      color: this.localColor,
+      kind: 'gif',
+      gifUrl: clean,
+      gifTitle,
+      refs,
+      barBeat: this.currentBarBeat(),
+      positionSeconds: project.positionSeconds,
+      timestamp: Date.now(),
+      reactions: {},
+    };
+    this.ingestChatMessage(msg, false);
+    void this.client.sendChat(msg);
+  }
+
+  toggleChatReaction(msgId: string, emoji: string): void {
+    if (!this.connected) return;
+    const payload: ChatReactionPayload = {
+      msgId,
+      emoji,
+      peerId: this.localPeerId,
+    };
+    this.applyChatReaction(payload);
+    void this.client.sendChatReaction(payload);
+  }
+
+  unsendChatMessage(msgId: string): void {
+    if (!this.connected) return;
+    const target = this.chatMessages.find((m) => m.id === msgId);
+    if (!target || target.peerId !== this.localPeerId) return;
+    this.chatMessages = this.chatMessages.filter((m) => m.id !== msgId);
+    void this.client.sendChatUnsend(msgId);
   }
 
   get isReadOnly(): boolean {
@@ -442,6 +623,7 @@ class CollabStore {
   }
 
   leaveSession(): void {
+    const wasGuest = !this.isHost;
     if (this.isHost && this.connected) {
       this.client.sendEndRoom();
     }
@@ -456,6 +638,11 @@ class CollabStore {
     this.followHost = false;
     this.peers = [];
     this.activityFeed = [];
+    this.chatMessages = [];
+    this.unreadChatCount = 0;
+    this.unreadByPeer = {};
+    this.pendingChatRefs = [];
+    this.chatOpen = false;
     this.lastSnapshotObj = null;
     this.incomingAudio.clear();
     this.requestedAudio.clear();
@@ -463,6 +650,13 @@ class CollabStore {
     this.stopLoops();
     if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
       window.history.replaceState({}, '', window.location.pathname);
+    }
+    if (wasGuest) {
+      project.stop();
+      project.resetProject('Untitled Song');
+      this.modalOpen = false;
+      project.view = 'welcome';
+      project.showToast('Left live room');
     }
   }
 

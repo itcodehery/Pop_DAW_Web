@@ -11,6 +11,8 @@
     type ProjectMeta,
   } from '../state/projectIO';
   import { project } from '../state/project.svelte';
+  import { collab } from '../state/collab.svelte';
+  import { boostAccent } from '../utils/color';
   import popLogo from '../assets/popdaw-logo.png';
 
   type NavTab = 'projects' | 'shortcuts' | 'settings' | 'about';
@@ -47,11 +49,11 @@
     const diff = Date.now() - ts;
     const m = Math.floor(diff / 60000);
     if (m < 1) return 'Just now';
-    if (m < 60) return `${m} min ago`;
+    if (m < 60) return `${m}m ago`;
     const h = Math.floor(m / 60);
-    if (h < 24) return `${h} hr ago`;
+    if (h < 24) return `${h}h ago`;
     const d = Math.floor(h / 24);
-    if (d < 7) return `${d} day${d === 1 ? '' : 's'} ago`;
+    if (d < 7) return `${d}d ago`;
     return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   }
 
@@ -105,18 +107,18 @@
         ['Space', 'Play / Pause'],
         ['Home', 'Return to start'],
         ['L', 'Toggle loop'],
-        ['M', 'Computer MIDI keyboard on/off'],
+        ['M', 'Computer MIDI keyboard'],
       ],
     },
     {
-      group: 'Clips',
+      group: 'Arrangement',
       items: [
-        ['Ctrl+E', 'Split at playhead'],
-        ['Ctrl+D', 'Duplicate'],
-        ['Ctrl+Drag', 'Duplicate while dragging'],
-        ['0', 'Deactivate clip / note'],
-        ['R', 'Reverse audio clip'],
-        ['Ctrl+L', 'Loop selection'],
+        ['Ctrl+Scroll', 'Horizontal zoom'],
+        ['Alt+Scroll', 'Resize all track heights'],
+        ['Mid-Click Drag', 'Pan timeline workspace'],
+        ['Ctrl+E / B', 'Split clip at playhead'],
+        ['Ctrl+D / 0 / R', 'Duplicate / Mute / Reverse'],
+        ['Ctrl+G / Alt+A', 'Group tracks / Automation'],
       ],
     },
     {
@@ -124,18 +126,18 @@
       items: [
         ['Ctrl+Click / Drag', 'Multi-select / marquee'],
         ['Alt+Drag', 'Duplicate selected notes'],
+        ['Alt+Scroll Note', 'Adjust note velocity'],
         ['↑ ↓ ← →', 'Transpose / nudge notes'],
-        ['Ctrl+U', 'Quantize'],
-        ['Alt+E', 'Full-screen editor'],
+        ['Ctrl+U / Alt+E', 'Quantize / Full-screen'],
       ],
     },
     {
       group: 'Project',
       items: [
-        ['Ctrl+S', 'Save now'],
-        ['Ctrl+Shift+M', 'Insert MIDI clip'],
+        ['Ctrl+S', 'Save project'],
+        ['Ctrl+Shift+R', 'Export audio (WAV)'],
         ['Ctrl+T / Ctrl+Shift+T', 'Insert audio / MIDI track'],
-        ['Shift+Tab', 'Toggle mixer / editor'],
+        ['Shift+Tab', 'Toggle bottom dock'],
       ],
     },
   ];
@@ -150,87 +152,150 @@
     onchange={onFile}
   />
 
-  <!-- Floating pastel decoration -->
-  <div class="blob b1"></div>
-  <div class="blob b2"></div>
-  <div class="blob b3"></div>
-  <svg class="sparkle s1" width="26" height="26" viewBox="0 0 24 24"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z" fill="currentColor" /></svg>
-  <svg class="sparkle s2" width="18" height="18" viewBox="0 0 24 24"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z" fill="currentColor" /></svg>
-  <svg class="sparkle s3" width="22" height="22" viewBox="0 0 24 24"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z" fill="currentColor" /></svg>
-
   <aside class="side">
-    <div class="logo">
+    <div class="logo-wrap">
       <img src={popLogo} alt="Pop DAW" class="welcome-logo" />
     </div>
 
-    <nav class="nav">
+    <nav class="nav" aria-label="Home Navigation">
       <button class="nav-btn" class:active={tab === 'projects'} onclick={() => (tab = 'projects')}>
-        <span class="nav-dot d1"></span>Projects
+        <svg class="nav-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </svg>
+        <span>Projects</span>
       </button>
+
       <button class="nav-btn" class:active={tab === 'shortcuts'} onclick={() => (tab = 'shortcuts')}>
-        <span class="nav-dot d2"></span>Shortcuts
+        <svg class="nav-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="5" width="20" height="14" rx="2" />
+          <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h8" />
+        </svg>
+        <span>Shortcuts</span>
       </button>
+
       <button class="nav-btn" class:active={tab === 'settings'} onclick={() => (tab = 'settings')}>
-        <span class="nav-dot d4"></span>Settings
+        <svg class="nav-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="7" x2="20" y2="7" />
+          <circle cx="9" cy="7" r="2" fill="var(--bg-surface)" />
+          <line x1="4" y1="17" x2="20" y2="17" />
+          <circle cx="15" cy="17" r="2" fill="var(--bg-surface)" />
+        </svg>
+        <span>Settings</span>
       </button>
+
       <button class="nav-btn" class:active={tab === 'about'} onclick={() => (tab = 'about')}>
-        <span class="nav-dot d3"></span>About
+        <svg class="nav-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9" />
+          <circle cx="12" cy="12" r="2.5" />
+        </svg>
+        <span>About</span>
       </button>
     </nav>
 
-    <div class="side-foot mono">v0.6 · saved locally</div>
+    <div class="side-foot">
+      <div class="foot-row mono">
+        <span class="foot-dot"></span>
+        <span>LOCAL STUDIO</span>
+      </div>
+      <div class="foot-ver mono">v0.6 · Web Audio</div>
+    </div>
   </aside>
 
   <main class="main">
     {#if tab === 'projects'}
-      <section class="hero">
-        <h1 class="hero-title">Welcome to Pop</h1>
-        <p class="hero-sub">
-          Sketch beats, record ideas and mix full songs right in your browser.
-          <br />
-          Start something new or pick up where you left off.
-        </p>
+      <header class="hero">
+        <div class="hero-copy">
+          <h1 class="hero-title">WELCOME TO POP</h1>
+          <p class="hero-sub">
+            Native browser multitrack studio. Sketch beats, arrange MIDI, mix effects, and jam live.
+          </p>
+        </div>
 
-        <div class="actions">
-          <button class="action a-new" onclick={() => startNewProject()} disabled={busy}>
-            <span class="a-icon">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
+        <div class="action-grid">
+          <button class="action-card primary" onclick={() => startNewProject()} disabled={busy}>
+            <span class="ac-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
             </span>
-            <span class="a-label">New Project</span>
+            <span class="ac-copy">
+              <span class="ac-title">New Project</span>
+              <span class="ac-sub">Blank multitrack canvas</span>
+            </span>
           </button>
-          <button class="action a-open" onclick={() => fileInputEl?.click()} disabled={busy}>
-            <span class="a-icon">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+
+          <button class="action-card" onclick={() => fileInputEl?.click()} disabled={busy}>
+            <span class="ac-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              </svg>
             </span>
-            <span class="a-label">Open .popdaw</span>
+            <span class="ac-copy">
+              <span class="ac-title">Open .popdaw</span>
+              <span class="ac-sub">Import saved bundle</span>
+            </span>
           </button>
-          <button class="action a-demo" onclick={startDemo} disabled={busy}>
-            <span class="a-icon">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z" /></svg>
+
+          <button class="action-card" onclick={() => (collab.modalOpen = true)} disabled={busy}>
+            <span class="ac-icon live-ico">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9" />
+                <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5" />
+                <circle cx="12" cy="12" r="2" fill="currentColor" />
+                <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5" />
+                <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19" />
+              </svg>
             </span>
-            <span class="a-label">Try Demo Song</span>
+            <span class="ac-copy">
+              <span class="ac-title">Join Live Room</span>
+              <span class="ac-sub">Collaborate via room link</span>
+            </span>
+          </button>
+
+          <button class="action-card" onclick={startDemo} disabled={busy}>
+            <span class="ac-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="6,4 20,12 6,20" />
+              </svg>
+            </span>
+            <span class="ac-copy">
+              <span class="ac-title">Demo Arrangement</span>
+              <span class="ac-sub">Explore starter tracks</span>
+            </span>
           </button>
         </div>
-      </section>
+      </header>
 
       <section class="recents">
         <div class="recents-head">
-          <h2 class="section-title">Recent Projects</h2>
-          <input
-            class="search"
-            type="text"
-            placeholder="Search projects…"
-            bind:value={query}
-          />
+          <div class="rh-left">
+            <h2 class="section-title">RECENT PROJECTS</h2>
+            <span class="count-pill mono">{filtered.length}</span>
+          </div>
+
+          <div class="search-wrap">
+            <svg class="search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              class="search-input"
+              type="text"
+              placeholder="Search projects…"
+              bind:value={query}
+            />
+          </div>
         </div>
 
         {#if loading}
-          <div class="empty">Loading your studio…</div>
+          <div class="empty-state mono">Loading local projects…</div>
         {:else if filtered.length === 0}
-          <div class="empty">
+          <div class="empty-state">
             {#if recents.length === 0}
-              <div class="empty-emoji">♪</div>
-              <div>No projects yet — your songs will show up here.</div>
+              No projects yet — click <strong>New Project</strong> above to start.
             {:else}
               No projects match "{query}".
             {/if}
@@ -245,8 +310,8 @@
                   {#each p.colors.length ? p.colors : ['#a5c0ff', '#c9a8ff'] as c, i}
                     <span
                       class="bar"
-                      style:background={c}
-                      style:height={`${34 + ((i * 37) % 46)}%`}
+                      style:background={boostAccent(c)}
+                      style:height={`${32 + ((i * 37) % 52)}%`}
                     ></span>
                   {/each}
                 </div>
@@ -270,7 +335,11 @@
                     <div class="card-name" title={p.name}>{p.name}</div>
                   {/if}
                   <div class="card-meta mono">
-                    {p.bpm} BPM · {p.trackCount} tracks · {fmtDur(p.durationSec)}
+                    <span>{p.bpm} BPM</span>
+                    <span>·</span>
+                    <span>{p.trackCount} TRK</span>
+                    <span>·</span>
+                    <span>{fmtDur(p.durationSec)}</span>
                   </div>
                   <div class="card-time">{relTime(p.updatedAt)}</div>
                 </div>
@@ -285,7 +354,9 @@
                       renamingId = p.id;
                     }}
                   >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+                    </svg>
                   </button>
                   {#if confirmDeleteId === p.id}
                     <button
@@ -309,7 +380,9 @@
                         }, 3000);
                       }}
                     >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
+                      </svg>
                     </button>
                   {/if}
                 </div>
@@ -319,65 +392,86 @@
         {/if}
       </section>
     {:else if tab === 'shortcuts'}
-      <section class="doc">
-        <h1 class="hero-title small">Shortcuts</h1>
-        <p class="hero-sub">Pop follows Ableton Live's workflow wherever it can.</p>
+      <section class="doc-section">
+        <h1 class="section-title big">KEYBOARD SHORTCUTS</h1>
         <div class="sc-grid">
-          {#each shortcuts as g}
+          {#each shortcuts as grp}
             <div class="sc-card">
-              <h3 class="sc-title">{g.group}</h3>
-              {#each g.items as [k, d]}
+              <div class="sc-head">{grp.group}</div>
+              {#each grp.items as [k, d]}
                 <div class="sc-row">
-                  <kbd>{k}</kbd>
-                  <span>{d}</span>
+                  <span class="sc-desc">{d}</span>
+                  <kbd class="mono">{k}</kbd>
                 </div>
               {/each}
             </div>
           {/each}
         </div>
       </section>
-    {:else if tab === 'about'}
-      <section class="doc">
-        <h1 class="hero-title small">About Pop</h1>
-        <p class="hero-sub about">
-          Pop is a browser DAW built with Svelte 5 and the native Web Audio API — no React,
-          no Next.js. Projects and recordings are stored privately in your browser
-          (IndexedDB). Use <strong>File → Export Project</strong> to keep a portable
-          <span class="mono">.popdaw</span> backup, and <strong>Export Audio</strong> for WAV
-          mixdowns and stems.
-        </p>
-      </section>
     {:else if tab === 'settings'}
-      <section class="settings-section">
-        <h2 class="section-title">SETTINGS</h2>
-        <div class="setting-card">
-          <div class="setting-info">
-            <div class="setting-name">Dark Mode</div>
-            <div class="setting-desc">Switch between the default dark chassis and light mode.</div>
+      <section class="doc-section">
+        <h1 class="section-title big">SETTINGS</h1>
+        <div class="settings-stack">
+          <div class="setting-card">
+            <div class="setting-left">
+              <span class="setting-ico">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                </svg>
+              </span>
+              <div class="setting-info">
+                <div class="setting-name">Dark Mode</div>
+                <div class="setting-desc">Switch between the dark chassis and light mode.</div>
+              </div>
+            </div>
+            <button
+              class="switch"
+              class:on={project.theme === 'dark'}
+              onclick={() => project.toggleTheme()}
+              aria-label="Toggle Dark Mode"
+            >
+              <span class="knob"></span>
+            </button>
           </div>
-          <button
-            class="switch"
-            class:on={project.theme === 'dark'}
-            onclick={() => project.toggleTheme()}
-            aria-label="Toggle Dark Mode"
-          >
-            <span class="knob"></span>
-          </button>
-        </div>
 
-        <div class="setting-card">
-          <div class="setting-info">
-            <div class="setting-name">Snap to Grid</div>
-            <div class="setting-desc">Align clip placement, trims, and notes to the timeline grid.</div>
+          <div class="setting-card">
+            <div class="setting-left">
+              <span class="setting-ico">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M6 4v7a6 6 0 0 0 12 0V4" />
+                  <path d="M6 8h4M14 8h4" />
+                </svg>
+              </span>
+              <div class="setting-info">
+                <div class="setting-name">Snap to Grid</div>
+                <div class="setting-desc">Align clips, trims, and MIDI notes to the active grid division.</div>
+              </div>
+            </div>
+            <button
+              class="switch"
+              class:on={project.snapEnabled}
+              onclick={() => (project.snapEnabled = !project.snapEnabled)}
+              aria-label="Toggle Snap to Grid"
+            >
+              <span class="knob"></span>
+            </button>
           </div>
-          <button
-            class="switch"
-            class:on={project.snapEnabled}
-            onclick={() => (project.snapEnabled = !project.snapEnabled)}
-            aria-label="Toggle Snap to Grid"
-          >
-            <span class="knob"></span>
-          </button>
+        </div>
+      </section>
+    {:else if tab === 'about'}
+      <section class="doc-section">
+        <h1 class="section-title big">ABOUT POP</h1>
+        <div class="about-card">
+          <p class="about-text">
+            Pop DAW is a native browser digital audio workstation built with Svelte 5 and the Web Audio API.
+            Projects, MIDI arrangements, and audio clips are stored privately in your browser via IndexedDB.
+          </p>
+          <div class="about-pills mono">
+            <span>ZERO ACCOUNTS</span>
+            <span>E2E LIVE COLLAB</span>
+            <span>WAV &amp; STEMS EXPORT</span>
+            <span>.POPDAW BUNDLES</span>
+          </div>
         </div>
       </section>
     {/if}
@@ -386,43 +480,477 @@
 
 <style>
   .welcome {
-    position: relative;
     width: 100%;
     height: 100%;
     display: flex;
     overflow: hidden;
     background: var(--bg-root);
+    color: var(--text-primary);
   }
 
   .hidden {
     display: none;
   }
 
-  /* ───── Decoration ───── */
-  .blob {
-    position: absolute;
-    border-radius: 50%;
-    filter: blur(70px);
-    opacity: 0.32;
-    pointer-events: none;
+  /* ───── Left Navigation Sidebar ───── */
+  .side {
+    width: 224px;
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    padding: 20px 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
   }
-  .b1 { width: 420px; height: 420px; background: #c9a8ff; top: -120px; right: 8%; }
-  .b2 { width: 360px; height: 360px; background: #ff9fb2; bottom: -140px; left: 24%; opacity: 0.22; }
-  .b3 { width: 300px; height: 300px; background: #a5c0ff; bottom: 10%; right: -80px; opacity: 0.22; }
+
+  .logo-wrap {
+    padding: 4px 8px;
+  }
+
+  .welcome-logo {
+    height: 24px;
+    width: auto;
+    display: block;
+    object-fit: contain;
+  }
 
   :global([data-theme='light']) .welcome-logo {
     filter: invert(0.92);
   }
 
-  .nav-dot.d4 {
+  .nav {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .nav-btn {
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    text-align: left;
+  }
+
+  .nav-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .nav-btn.active {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+
+  .nav-ico {
+    opacity: 0.8;
+    flex-shrink: 0;
+  }
+
+  .nav-btn.active .nav-ico {
+    opacity: 1;
+  }
+
+  .side-foot {
+    margin-top: auto;
+    padding: 10px 8px 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .foot-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    letter-spacing: 0.04em;
+  }
+
+  .foot-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
     background: var(--accent-green);
   }
 
-  .settings-section {
-    max-width: 520px;
+  .foot-ver {
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+
+  /* ───── Main Workspace ───── */
+  .main {
+    flex: 1;
+    overflow-y: auto;
+    padding: 40px 48px 56px;
     display: flex;
     flex-direction: column;
+    gap: 36px;
+    max-width: 1120px;
+  }
+
+  .hero {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+
+  .hero-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .hero-title {
+    font-family: var(--font-display);
+    font-size: 40px;
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    line-height: 1;
+    color: var(--text-primary);
+    text-transform: uppercase;
+  }
+
+  .hero-sub {
+    font-size: 13.5px;
+    color: var(--text-secondary);
+    max-width: 560px;
+    line-height: 1.5;
+  }
+
+  /* ───── Action Cards ───── */
+  .action-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 10px;
+  }
+
+  .action-card {
+    display: flex;
+    align-items: center;
     gap: 12px;
+    padding: 14px;
+    border-radius: 6px;
+    background: var(--bg-panel);
+    color: var(--text-primary);
+    text-align: left;
+    transition: background 0.14s ease, transform 0.14s ease;
+  }
+
+  .action-card:hover:not(:disabled) {
+    background: var(--bg-elevated);
+    transform: translateY(-2px);
+  }
+
+  .action-card.primary {
+    background: var(--text-primary);
+    color: var(--text-inverse);
+  }
+
+  .action-card.primary:hover:not(:disabled) {
+    filter: brightness(0.94);
+    transform: translateY(-2px);
+  }
+
+  .ac-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 6px;
+    background: var(--bg-input);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .action-card.primary .ac-icon {
+    background: rgba(128, 128, 128, 0.2);
+  }
+
+  .ac-icon.live-ico {
+    color: var(--accent-green);
+    background: var(--accent-green-soft);
+  }
+
+  .ac-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .ac-title {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .ac-sub {
+    font-size: 11px;
+    opacity: 0.68;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ───── Recent Projects ───── */
+  .recents {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .recents-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .rh-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .section-title {
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    line-height: 1;
+    color: var(--text-primary);
+    text-transform: uppercase;
+  }
+
+  .section-title.big {
+    font-size: 28px;
+    margin-bottom: 18px;
+  }
+
+  .count-pill {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--bg-panel);
+    color: var(--text-muted);
+  }
+
+  .search-wrap {
+    position: relative;
+    width: 240px;
+  }
+
+  .search-ico {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
+  .search-input {
+    width: 100%;
+    height: 34px;
+    padding: 0 10px 0 32px;
+    border-radius: 6px;
+    background: var(--bg-panel);
+    font-size: 12.5px;
+    color: var(--text-primary);
+  }
+
+  .search-input:focus {
+    background: var(--bg-elevated);
+  }
+
+  .empty-state {
+    padding: 36px 20px;
+    border-radius: 6px;
+    background: var(--bg-panel);
+    text-align: center;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 10px;
+  }
+
+  .card {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    border-radius: 6px;
+    background: var(--bg-panel);
+    cursor: pointer;
+    transition: background 0.14s ease, transform 0.14s ease;
+  }
+
+  .card:hover {
+    background: var(--bg-elevated);
+    transform: translateY(-1px);
+  }
+
+  .card-art {
+    width: 48px;
+    height: 48px;
+    border-radius: 6px;
+    background: var(--bg-root);
+    padding: 8px 6px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+
+  .bar {
+    width: 4px;
+    border-radius: 2px;
+  }
+
+  .card-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .card-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .rename {
+    width: 100%;
+    height: 24px;
+    padding: 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .card-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    color: var(--text-secondary);
+  }
+
+  .card-time {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .card-tools {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity 0.14s ease;
+  }
+
+  .card:hover .card-tools {
+    opacity: 1;
+  }
+
+  .tool {
+    height: 28px;
+    min-width: 28px;
+    padding: 0 6px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    background: var(--bg-input);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .tool:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .tool.danger-solid {
+    background: var(--accent-red);
+    color: #ffffff;
+  }
+
+  /* ───── Shortcuts / Settings / About ───── */
+  .doc-section {
+    max-width: 820px;
+  }
+
+  .sc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 10px;
+  }
+
+  .sc-card {
+    padding: 14px 16px;
+    border-radius: 6px;
+    background: var(--bg-panel);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .sc-head {
+    font-family: var(--font-display);
+    font-size: 15px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-primary);
+    margin-bottom: 2px;
+  }
+
+  .sc-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .sc-row kbd {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  .settings-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 540px;
   }
 
   .setting-card {
@@ -432,13 +960,31 @@
     gap: 16px;
     padding: 14px 16px;
     border-radius: 6px;
-    background: var(--bg-elevated);
+    background: var(--bg-panel);
+  }
+
+  .setting-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .setting-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
   }
 
   .setting-info {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 2px;
   }
 
   .setting-name {
@@ -478,415 +1024,34 @@
     transform: translateX(16px);
   }
 
-  .sparkle {
-    position: absolute;
-    pointer-events: none;
-    animation: twinkle 3.6s ease-in-out infinite;
-  }
-  .s1 { top: 14%; left: 34%; color: #ffd98e; }
-  .s2 { top: 26%; right: 14%; color: #ff9fb2; animation-delay: 1.2s; }
-  .s3 { bottom: 18%; right: 30%; color: #a8e6c1; animation-delay: 2.1s; }
-
-  @keyframes twinkle {
-    0%, 100% { transform: scale(0.8) rotate(0deg); opacity: 0.5; }
-    50% { transform: scale(1.15) rotate(18deg); opacity: 1; }
-  }
-
-  /* ───── Sidebar ───── */
-  .side {
-    position: relative;
-    z-index: 2;
-    width: 218px;
-    flex-shrink: 0;
-    background: rgba(30, 27, 38, 0.82);
-    backdrop-filter: blur(14px);
-    border-right: none;
-    display: flex;
-    flex-direction: column;
-    padding: 22px 14px 16px;
-    gap: 26px;
-  }
-
-  .logo {
-    display: flex;
-    align-items: center;
-    padding: 4px 8px;
-  }
-
-  .welcome-logo {
-    height: 36px;
-    width: auto;
-    display: block;
-    object-fit: contain;
-    opacity: 0.95;
-  }
-
-  .nav {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .nav-btn {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 40px;
-    padding: 0 12px;
-    border-radius: var(--radius-md);
-    font-size: 13.5px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    text-align: left;
-  }
-
-  .nav-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
-  .nav-btn.active {
-    background: var(--bg-elevated);
-    color: var(--text-primary);
-    box-shadow: inset 0 0 0 1px var(--border-default);
-  }
-
-  .nav-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-  }
-  .d1 { background: #a5c0ff; }
-  .d2 { background: #ffd98e; }
-  .d3 { background: #ff9fb2; }
-
-  .side-foot {
-    margin-top: auto;
-    font-size: 10px;
-    color: var(--text-muted);
-    padding: 0 8px;
-  }
-
-  /* ───── Main ───── */
-  .main {
-    position: relative;
-    z-index: 1;
-    flex: 1;
-    min-width: 0;
-    overflow-y: auto;
-    padding: 56px 56px 40px;
-    display: flex;
-    flex-direction: column;
-    gap: 44px;
-  }
-
-  .hero {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 14px;
-  }
-
-  .hero-title {
-    font-family: var(--font-display);
-    font-weight: 400;
-    font-size: 58px;
-    line-height: 1.02;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    background: linear-gradient(120deg, #f6f1fb 20%, #c9a8ff 60%, #ff9fb2);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
-
-  .hero-title.small {
-    font-size: 40px;
-    text-align: left;
-  }
-
-  .hero-sub {
-    font-size: 14px;
-    line-height: 1.65;
-    color: var(--text-secondary);
-    max-width: 520px;
-  }
-
-  .hero-sub.about {
-    max-width: 640px;
-    text-align: left;
-  }
-
-  .actions {
-    display: flex;
-    gap: 22px;
-    margin-top: 22px;
-  }
-
-  .action {
-    width: 132px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .a-icon {
-    width: 76px;
-    height: 76px;
-    border-radius: 24px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-inverse);
-    box-shadow: var(--shadow-soft);
-    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
-  }
-
-  .a-new .a-icon { background: linear-gradient(135deg, #a5c0ff, #c9a8ff); }
-  .a-open .a-icon { background: linear-gradient(135deg, #ffd98e, #ffb89a); }
-  .a-demo .a-icon { background: linear-gradient(135deg, #a8e6c1, #8fe0e8); }
-
-  .action:hover:not(:disabled) .a-icon {
-    transform: translateY(-5px) rotate(-5deg) scale(1.05);
-    box-shadow: 0 14px 26px rgba(8, 4, 20, 0.45);
-  }
-
-  .a-label {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  /* ───── Recents ───── */
-  .recents {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-    width: 100%;
-    max-width: 980px;
-    margin: 0 auto;
-  }
-
-  .recents-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-  }
-
-  .section-title {
-    font-family: var(--font-display);
-    font-weight: 400;
-    font-size: 24px;
-    line-height: 1;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--text-primary);
-  }
-
-  .search {
-    width: 230px;
-    height: 36px;
-    padding: 0 16px;
-    border-radius: var(--radius-pill);
-    font-size: 13px;
-  }
-
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 16px;
-  }
-
-  .card {
-    position: relative;
-    display: flex;
-    gap: 14px;
-    padding: 14px;
-    border-radius: var(--radius-lg);
-    background: var(--bg-surface);
-    border: 1px solid var(--border-subtle);
-    cursor: pointer;
-    transition:
-      transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1),
-      border-color 0.15s ease,
-      background 0.15s ease;
-  }
-
-  .card:hover {
-    transform: translateY(-3px);
-    border-color: var(--border-strong);
+  .about-card {
+    padding: 18px 20px;
+    border-radius: 6px;
     background: var(--bg-panel);
-  }
-
-  .card-art {
-    width: 78px;
-    height: 78px;
-    flex-shrink: 0;
-    border-radius: 16px;
-    background: var(--bg-root);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    gap: 4px;
-    padding: 10px 9px;
-  }
-
-  .bar {
-    flex: 1;
-    max-width: 9px;
-    border-radius: 5px;
-    opacity: 0.92;
-  }
-
-  .card-body {
-    flex: 1;
-    min-width: 0;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    gap: 4px;
+    gap: 14px;
+    max-width: 600px;
   }
 
-  .card-name {
-    font-size: 15px;
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .rename {
-    height: 26px;
-    padding: 0 8px;
-    font-size: 14px;
-    font-weight: 600;
-  }
-
-  .card-meta {
-    font-size: 10.5px;
-    color: var(--text-secondary);
-  }
-
-  .card-time {
-    font-size: 11px;
-    color: var(--text-muted);
-  }
-
-  .card-tools {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    display: flex;
-    gap: 4px;
-    opacity: 0;
-    transition: opacity 0.14s ease;
-  }
-
-  .card:hover .card-tools {
-    opacity: 1;
-  }
-
-  .tool {
-    height: 26px;
-    min-width: 26px;
-    padding: 0 7px;
-    border-radius: 9px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-default);
-    color: var(--text-secondary);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 11px;
-    font-weight: 600;
-  }
-
-  .tool:hover {
-    color: var(--text-primary);
-    background: var(--bg-hover);
-  }
-
-  .tool.danger-solid {
-    background: var(--accent-red);
-    color: var(--text-inverse);
-    border-color: transparent;
-  }
-
-  .empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    padding: 44px 20px;
-    border-radius: var(--radius-lg);
-    border: 1.5px dashed var(--border-default);
-    color: var(--text-muted);
+  .about-text {
     font-size: 13px;
-  }
-
-  .empty-emoji {
-    font-family: var(--font-display);
-    font-size: 34px;
-    color: var(--accent-purple);
-  }
-
-  /* ───── Docs tabs ───── */
-  .doc {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-    max-width: 880px;
-    width: 100%;
-    margin: 0 auto;
-  }
-
-  .sc-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: 16px;
-    margin-top: 6px;
-  }
-
-  .sc-card {
-    background: var(--bg-surface);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
-    padding: 16px 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-  }
-
-  .sc-title {
-    font-family: var(--font-display);
-    font-weight: 400;
-    font-size: 19px;
-    line-height: 1;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
-    color: var(--accent-purple);
-  }
-
-  .sc-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    font-size: 12.5px;
     color: var(--text-secondary);
+    line-height: 1.6;
   }
 
-  kbd {
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    padding: 3px 8px;
-    border-radius: 8px;
+  .about-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .about-pills span {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: 5px;
     background: var(--bg-input);
-    border: 1px solid var(--border-default);
     color: var(--text-primary);
-    white-space: nowrap;
   }
 </style>

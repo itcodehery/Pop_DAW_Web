@@ -2073,6 +2073,31 @@
         >
           <span>Rename</span>
         </button>
+        {#if collab.connected}
+          <button
+            class="ctx-item"
+            onclick={() => {
+              for (const t of project.tracks) {
+                const c = t.clips.find((x) => x.id === cid);
+                if (c) {
+                  collab.addChatRef({
+                    kind: 'audioClip',
+                    label: c.name,
+                    sublabel: t.name,
+                    color: boostAccent(t.color),
+                    trackId: t.id,
+                    clipId: c.id,
+                    timeSec: c.startTime,
+                  });
+                  break;
+                }
+              }
+              contextMenu = null;
+            }}
+          >
+            <span>Reference in Chat</span>
+          </button>
+        {/if}
         <div class="ctx-sep"></div>
         <button
           class="ctx-item"
@@ -2183,6 +2208,31 @@
         >
           <span>Rename</span>
         </button>
+        {#if collab.connected}
+          <button
+            class="ctx-item"
+            onclick={() => {
+              for (const t of project.tracks) {
+                const mc = (t.midiClips ?? []).find((x) => x.id === mcid);
+                if (mc) {
+                  collab.addChatRef({
+                    kind: 'midiClip',
+                    label: mc.name,
+                    sublabel: t.name,
+                    color: boostAccent(t.color),
+                    trackId: t.id,
+                    clipId: mc.id,
+                    timeSec: mc.startTime,
+                  });
+                  break;
+                }
+              }
+              contextMenu = null;
+            }}
+          >
+            <span>Reference in Chat</span>
+          </button>
+        {/if}
         <div class="ctx-sep"></div>
         <button
           class="ctx-item"
@@ -2248,6 +2298,28 @@
             }}
           >
             <span>Insert Empty MIDI Clip</span><kbd>Ctrl+Shift+M</kbd>
+          </button>
+          <div class="ctx-sep"></div>
+        {/if}
+        {#if collab.connected}
+          <button
+            class="ctx-item"
+            onclick={() => {
+              const beat = clickTime / project.beatDurationSeconds;
+              const bar = Math.floor(beat / project.timeSigNumerator) + 1;
+              const sub = Math.floor(beat % project.timeSigNumerator) + 1;
+              collab.addChatRef({
+                kind: 'time',
+                label: `Bar ${bar}.${sub}`,
+                sublabel: clickedTrack ? clickedTrack.name : 'Timeline',
+                color: clickedTrack ? boostAccent(clickedTrack.color) : '#5c8dff',
+                trackId: clickedTrack?.id,
+                timeSec: clickTime,
+              });
+              contextMenu = null;
+            }}
+          >
+            <span>Reference Bar in Chat</span>
           </button>
           <div class="ctx-sep"></div>
         {/if}

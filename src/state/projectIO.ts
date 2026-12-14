@@ -1,6 +1,7 @@
 import { audioEngine } from '../audio/AudioEngine';
 import { downloadBlob, encodeWav, getProjectEndSeconds, renderMix } from '../audio/OfflineRenderer';
 import { project } from './project.svelte';
+import { collab } from './collab.svelte';
 import {
   deleteProjectRecord,
   getStoredAudioKeys,
@@ -123,6 +124,7 @@ export function startAutosave(): void {
   if (autosaveTimer !== null) return;
   autosaveTimer = window.setInterval(() => {
     if (project.view !== 'studio' || saving) return;
+    if (collab.connected && !collab.isHost) return;
     const sig = JSON.stringify(snapshot());
     if (sig !== lastSignature) {
       project.saveStatus = 'unsaved';

@@ -11,6 +11,7 @@
   import ExportDialog from './components/ExportDialog.svelte';
   import CollabModal from './components/CollabModal.svelte';
   import CollabFeed from './components/CollabFeed.svelte';
+  import CollabChat from './components/CollabChat.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import ClipPicker from './components/ClipPicker.svelte';
   import { collab } from './state/collab.svelte';
@@ -337,6 +338,8 @@
       </div>
       <BottomDock />
     </main>
+
+    <CollabChat />
   </div>
 
   <TopBar />

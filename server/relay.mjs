@@ -283,11 +283,33 @@ function handleMessage(peer, raw) {
   }
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+    return;
+  }
+  if (req.url && req.url.startsWith('/gif-search')) {
+    try {
+      const parsed = new URL(req.url, `http://localhost:${PORT}`);
+      const q = (parsed.searchParams.get('q') || 'music').trim().slice(0, 60);
+      const slug = encodeURIComponent(q.replace(/\s+/g, '-').toLowerCase());
+      const upstream = await fetch(`https://tenor.com/search/${slug}-gifs`, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+      });
+      const html = await upstream.text();
+      const urls = [...new Set([...html.matchAll(/https:\/\/media\d*\.tenor\.com\/[^"'\s<>]+\.gif/g)].map((m) => m[0]))];
+      const results = urls.slice(0, 18).map((url, idx) => {
+        const slugName = url.split('/').pop()?.replace(/\.gif$/i, '').replace(/-/g, ' ') || q;
+        return { id: `tn_${idx}_${slugName.slice(0, 12)}`, title: slugName, url, preview: url };
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ results }));
+    } catch {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ results: [] }));
+    }
     return;
   }
   res.writeHead(200, { 'Content-Type': 'text/plain' });

@@ -32,12 +32,49 @@ export interface ActivityEvent {
   count?: number;
 }
 
+export interface ChatReference {
+  kind: 'audioClip' | 'midiClip' | 'track' | 'time' | 'fx' | 'instrument' | 'sample' | 'setting';
+  label: string;
+  sublabel?: string;
+  color?: string;
+  trackId?: string;
+  clipId?: string;
+  fxId?: string;
+  timeSec?: number;
+  sidebarTab?: 'add' | 'sounds' | 'instruments' | 'inspector' | 'fx' | 'settings';
+}
+
+export interface ChatMessage {
+  id: string;
+  peerId: string;
+  actor: string;
+  color: string;
+  kind: 'text' | 'gif';
+  text?: string;
+  gifUrl?: string;
+  gifTitle?: string;
+  refs?: ChatReference[];
+  barBeat?: string;
+  positionSeconds?: number;
+  timestamp: number;
+  reactions?: Record<string, string[]>; // emoji -> peerIds
+}
+
+export interface ChatReactionPayload {
+  msgId: string;
+  emoji: string;
+  peerId: string;
+}
+
 export interface CollabCallbacks {
   onJoined: (info: { peerId: string; peerCount: number; locked: boolean; hasSnapshot: boolean }) => void;
   onDisconnected: (reason?: string) => void;
   onSnapshot: (snapshot: unknown, fromPeerId: string) => void;
   onPresence: (presence: PeerPresence) => void;
   onActivity: (event: ActivityEvent) => void;
+  onChat: (message: ChatMessage) => void;
+  onChatReaction: (reaction: ChatReactionPayload) => void;
+  onChatUnsend: (msgId: string) => void;
   onPeerLeft: (peerId: string) => void;
   onRoomEnded: () => void;
   onLockChanged: (locked: boolean) => void;
@@ -182,6 +219,23 @@ export class CollabClient {
         }
         break;
       }
+      case 'relay': {
+        if (typeof msg.payload !== 'string') return;
+        try {
+          const decoded = await decryptJson<{ kind?: string; data?: unknown }>(this.key, msg.payload);
+          if (decoded?.kind === 'chat' && decoded.data) {
+            this.callbacks.onChat(decoded.data as ChatMessage);
+          } else if (decoded?.kind === 'chat-react' && decoded.data) {
+            this.callbacks.onChatReaction(decoded.data as ChatReactionPayload);
+          } else if (decoded?.kind === 'chat-unsend' && decoded.data) {
+            const d = decoded.data as { msgId?: string };
+            if (d.msgId) this.callbacks.onChatUnsend(d.msgId);
+          }
+        } catch {
+          // ignore malformed relay payload
+        }
+        break;
+      }
       case 'peer-left': {
         if (typeof msg.peerId === 'string') {
           this.callbacks.onPeerLeft(msg.peerId);
@@ -233,6 +287,24 @@ export class CollabClient {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.key) return;
     const payload = await encryptJson(this.key, event);
     this.ws.send(JSON.stringify({ type: 'activity', payload }));
+  }
+
+  async sendChat(message: ChatMessage): Promise<void> {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.key) return;
+    const payload = await encryptJson(this.key, { kind: 'chat', data: message });
+    this.ws.send(JSON.stringify({ type: 'relay', payload }));
+  }
+
+  async sendChatReaction(reaction: ChatReactionPayload): Promise<void> {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.key) return;
+    const payload = await encryptJson(this.key, { kind: 'chat-react', data: reaction });
+    this.ws.send(JSON.stringify({ type: 'relay', payload }));
+  }
+
+  async sendChatUnsend(msgId: string): Promise<void> {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.key) return;
+    const payload = await encryptJson(this.key, { kind: 'chat-unsend', data: { msgId } });
+    this.ws.send(JSON.stringify({ type: 'relay', payload }));
   }
 
   sendLock(locked: boolean): void {
